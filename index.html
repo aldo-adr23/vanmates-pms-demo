@@ -1212,6 +1212,14 @@
 .ev-danger{background:#B3261E;color:#fff;border:0}
 .ev-att{border-collapse:collapse;font-size:13px;margin-top:6px}.ev-att th,.ev-att td{text-align:left;padding:4px 10px 4px 0;border-bottom:1px solid var(--line,#eee)}
 @media (max-width:640px){.ev-card{flex-direction:column}.ev-thumb{width:100%;height:140px}}
+/* Roommate chat reports (roomchat-reports.js) */
+.rcr-page{display:grid;gap:12px;max-width:820px}
+.rcr-top{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.rcr-card{border:1px solid var(--line,#e5e0d8);border-radius:14px;padding:14px 16px;display:grid;gap:8px;background:var(--card,#fff)}
+.rcr-head{font-size:13.5px}.rcr-reason{font-style:italic;font-size:13.5px}
+.rcr-msg{background:#F5EEDF;border-radius:10px;padding:10px 12px;display:grid;gap:4px}.rcr-msg img{max-width:260px;border-radius:8px}
+.rcr-ctx{font-size:13px;padding:2px 0}.rcr-hit{background:#FDE7E5;border-radius:6px;padding:2px 6px}
+.rcr-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rcr-q{color:#B3261E;font-size:13px}
 .hb-panel .hb-panel-link .hb-link-out{flex:1;min-width:0;font-size:12.5px}
   .hb-panel .hb-kv{display:grid;grid-template-columns:130px minmax(0,1fr);gap:10px;padding:6px 0;border-top:1px solid var(--cream-2);font-size:13.5px}
   .hb-panel .hb-kv:first-of-type{border-top:0}
@@ -1994,7 +2002,7 @@ tr.lpp-a3 td{background:rgba(217,164,0,.10)}tr.lpp-a5 td{background:rgba(234,120
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-11-29-events1"></script>
+<script src="pms-supabase.js?v=2026-11-29-roomchat1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -2082,6 +2090,12 @@ tr.lpp-a3 td{background:rgba(217,164,0,.10)}tr.lpp-a5 td{background:rgba(234,120
     <button class="nav-item" data-view="school-students">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></svg>
       School students
+      <span class="nav-count"></span>
+    </button>
+    <!-- Roommate chat reports (2026-11-29, roomchat-reports.js): reported messages from the app's unit chats. Admins + allowed_pages 'roomchat-reports'. -->
+    <button class="nav-item" data-view="roomchat-reports">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.8 7L3 21l2-5.6A8 8 0 1 1 21 12z"/><path d="M12 8v4M12 16h.01"/></svg>
+      Chat reports
       <span class="nav-count"></span>
     </button>
     <!-- Events (2026-11-29, events.js): invite a city's tenants to an event (app push + email RSVP). Admins + allowed_pages 'events'. -->
@@ -2836,6 +2850,7 @@ tr.lpp-a3 td{background:rgba(217,164,0,.10)}tr.lpp-a5 td{background:rgba(234,120
     <section class="view hb-view" data-view="school-students"><div id="ss-root"></div></section>
     <!-- ============ EVENTS (events.js) ============ -->
     <section class="view hb-view" data-view="events"><div id="ev-root"></div></section>
+    <section class="view hb-view" data-view="roomchat-reports"><div id="rcr-root"></div></section>
 
     <!-- ============ TENANTS ============ -->
     <section class="view hb-view tn-view" data-view="tenants">
@@ -9503,9 +9518,9 @@ const roles = {
                 // homestay-bookings is in no non-admin role preset, so it stays
                 // off by default — but it is in ALL_PAGES as of 2026-08-10, so
                 // an admin can now grant it per-person. See the note there.
-                nav:["dashboard","leads","jpleads","assistants","tenants","tenant-review","school-students","events","properties","partner-inventory","partners","portfolio","landlords","homestay-clients","homestay-hosts","homestay-matching","homestay-bookings","homestay-finance","vacancies","maintenance","financials","ap","ar","deposits","checkouts","room-changes","extensions","retention","team","settings"]},
+                nav:["dashboard","leads","jpleads","assistants","tenants","tenant-review","school-students","events","roomchat-reports","properties","partner-inventory","partners","portfolio","landlords","homestay-clients","homestay-hosts","homestay-matching","homestay-bookings","homestay-finance","vacancies","maintenance","financials","ap","ar","deposits","checkouts","room-changes","extensions","retention","team","settings"]},
   ops:         {label:"Operations Manager", color:"#3F6E94", desc:"All operational pages, no financials",
-                nav:["dashboard","leads","jpleads","tenants","events","properties","homestay-clients","homestay-hosts","vacancies","maintenance","deposits","checkouts","room-changes","extensions"]},
+                nav:["dashboard","leads","jpleads","tenants","events","roomchat-reports","properties","homestay-clients","homestay-hosts","vacancies","maintenance","deposits","checkouts","room-changes","extensions"]},
   property:    {label:"Property Manager",   color:"#5C8A6B", desc:"Scoped to assigned property only",
                 nav:["dashboard","tenants","properties","maintenance"]},
   accountant:  {label:"Accountant",         color:"#C8923A", desc:"Financials, portfolio, and landlord contracts",
@@ -9792,6 +9807,7 @@ const ALL_PAGES = [
   ["tenant-review",    "Tenant review (verify Hugo's changes)"],
   ["school-students",  "School students"],
   ["events",           "Events"],
+  ["roomchat-reports", "Roommate chat reports"],
   ["properties",       "Properties & rooms"],
   ["partner-inventory","Partner inventory"],
   ["partners",         "Partners"],
@@ -10551,7 +10567,7 @@ function openInviteMailto({name, email, role, title, pages, assigned}){
     "homestay-bookings":"Homestay bookings",
     "homestay-matching":"Homestay matching","vacancies":"Vacancies",
     "maintenance":"Maintenance","financials":"Financials","ap":"Accounts payable","ar":"Accounts receivable","deposits":"Damage deposits","checkouts":"Checkouts","room-changes":"Room changes","extensions":"Extensions","retention":"Customer retention","contracts":"Contracts",
-    "tenant-review":"Tenant review","school-students":"School students","events":"Events","team":"Team","settings":"Settings"
+    "tenant-review":"Tenant review","school-students":"School students","events":"Events","roomchat-reports":"Chat reports","team":"Team","settings":"Settings"
   };
   const pageList = (pages || []).map(p => "  • " + (pageLabels[p] || p)).join("\n");
   const acceptUrl = `https://portal.vanmates.com/signup.html?invite=${encodeURIComponent(email)}&role=${encodeURIComponent(role)}`;
@@ -12761,6 +12777,7 @@ const titlesMX = {
 const titles = {
   dashboard: ["Welcome", "Loading…"],
   tenants: ["<em>Tenants</em>", "All current and past residents across your properties"],
+  "roomchat-reports": ["Roommate chat <em>reports</em>", "Messages tenants reported in their unit's roommate chat: remove the message, remove the person from that chat, or dismiss."],
   "events": ["Tenant <em>events</em>", "Invite a city's tenants to an event: they get a push in the app and an email with one-tap RSVP. See who's going, edit or cancel."],
   "school-students": ["School <em>students</em>", "Students placed by ILSC, Kaplan, EF and other schools: who lives where, who arrives and leaves, roster problems and building info"],
   "tenant-review": ["Tenant <em>review</em>", "What Hugo and the automations changed, the daily data check and failed writes: verify, correct or flag"],
@@ -12835,6 +12852,7 @@ function goToView(v, savedView){
   if(v === "tenant-review" && typeof loadTenantReview === "function") loadTenantReview();
   if(v === "school-students" && typeof loadSchoolStudents === "function") loadSchoolStudents();
   if(v === "events" && typeof window.loadEvents === "function") window.loadEvents();
+  if(v === "roomchat-reports" && typeof window.loadRoomchatReports === "function") window.loadRoomchatReports();
   if(v === "retention" && typeof loadRetention === "function") loadRetention();
   if(v === "ap" && typeof loadAp === "function") loadAp();
   if(v === "ar" && typeof loadAr === "function") loadAr();
@@ -48651,7 +48669,8 @@ document.addEventListener("submit", (ev) => {
 <script src="properties.js?v=2026-11-27-ssvictor1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
-<script src="events.js?v=2026-11-29-events1"></script>
+<script src="events.js?v=2026-11-29-roomchat1"></script>
+<script src="roomchat-reports.js?v=2026-11-29-roomchat1"></script>
 <script src="partner-sales.js?v=2026-11-06-autoall2"></script>
 <script src="ar.js?v=2026-11-06-autoall2"></script>
 <script src="mx-finance.js?v=2026-11-06-autoall2"></script>
