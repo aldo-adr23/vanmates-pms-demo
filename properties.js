@@ -271,7 +271,9 @@
   ];
   const GUIDE_LINKS = [["photos", "Photos"], ["tour", "3D tour"], ["layout", "Layout"], ["whatsapp", "WhatsApp group"]];
   // Same for every unit of a building; offered as "copy to the other units".
-  const GUIDE_SHARED = ["address", "garbage_days", "garbage_where", "garbage_code", "laundry", "parking", "quiet_hours", "house_manager"];
+  const GUIDE_SHARED = ["address", "garbage_days", "garbage_where", "garbage_code", "laundry", "parking", "quiet_hours", "house_manager", "cover_url"];
+  // Cover photo for the app's House tab header: uploaded here into the public app-events bucket (house-covers/).
+  const COVER_RE = /^https:\/\/recbwmihyinlgxnymcmc\.supabase\.co\/storage\/v1\/object\/public\/app-events\/house-covers\/[A-Za-z0-9._\/-]+\.(jpg|jpeg|png|webp)$/;
   const cleanText = (v, max) => String(v == null ? "" : v).replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trim().slice(0, max);
   // Form values ({key: string}, links as link_<k>) → the stored guide. Empty fields are left out.
   function guideFrom(vals, meta) {
@@ -280,6 +282,8 @@
     const links = {};
     for (const [k] of GUIDE_LINKS) { const v = cleanText(vals && vals["link_" + k], 500); if (v) links[k] = v; }
     if (Object.keys(links).length) g.links = links;
+    const cover = cleanText(vals && vals.cover_url, 500);
+    if (COVER_RE.test(cover)) g.cover_url = cover;
     if (meta && meta.at) g.updated_at = meta.at;
     if (meta && meta.by) g.updated_by = meta.by;
     return g;
@@ -295,9 +299,9 @@
     for (const k of GUIDE_SHARED) { if (from && from[k]) out[k] = from[k]; else delete out[k]; }
     return out;
   }
-  const hasGuide = (g) => !!g && typeof g === "object" && (GUIDE_TEXT.some(([k]) => !!g[k]) || !!(g.links && Object.keys(g.links).length));
+  const hasGuide = (g) => !!g && typeof g === "object" && (GUIDE_TEXT.some(([k]) => !!g[k]) || !!g.cover_url || !!(g.links && Object.keys(g.links).length));
   const PR_CORE = { words, nums, index, resolve, roomLabel, tenantRoom, roomState, model, accessFor, contractRooms, roomNotes, noticeUntil, noticeCheck,
-    GUIDE_TEXT, GUIDE_LINKS, GUIDE_SHARED, guideFrom, guideCheck, guideShare, hasGuide };
+    GUIDE_TEXT, GUIDE_LINKS, GUIDE_SHARED, COVER_RE, guideFrom, guideCheck, guideShare, hasGuide };
   window.PR_CORE = PR_CORE;
   if (typeof document === "undefined" || !document.querySelector) return;
 
@@ -757,6 +761,7 @@
     const sub = [g && g.updated_at ? "updated " + esc(dt(g.updated_at)) + (g.updated_by ? " by " + esc(g.updated_by) : "") : "", g && g.imported_from === "asana" && !g.updated_at ? "imported from the old Asana profile — please check" : ""].filter(Boolean).join(" · ");
     return `<div class="card card-pad pr-sec pr-wide" data-pr-guide="${esc(name)}"><div class="pr-sech"><b>House guide</b><span class="hb-sub">shown to tenants in the app${sub ? " · " + sub : ""}</span>
         ${editable ? `<button type="button" class="btn btn-ghost tn-mini" style="margin-left:auto" data-pr-gedit="${esc(name)}">${PR_CORE.hasGuide(g) ? "Edit" : "+ Add house guide"}</button>` : ""}</div>
+      ${g && g.cover_url ? `<div class="pr-kv"><span>Cover photo</span><div><img src="${esc(g.cover_url)}" alt="" style="width:160px;height:90px;object-fit:cover;border-radius:8px;display:block"></div></div>` : ""}
       ${PR_CORE.hasGuide(g) ? body : `<p class="hb-sub">Nothing yet. Add the address, garbage and recycling days, laundry and parking so tenants find it in the app.</p>`}
       ${GD.msg && GD.edit === "" && GD.last === name ? `<div class="hb-sub" role="status" style="color:#1E6B3A">${esc(GD.msg)}</div>` : ""}</div>`;
   }
@@ -769,10 +774,16 @@
     };
     return `<form id="pr-gform" data-name="${esc(name)}" class="card card-pad pr-sec pr-wide" style="display:grid;gap:10px">
       <div class="pr-sech"><b>Edit house guide</b><span class="hb-sub">${esc(name)} · the bin code shows in the app only from move-in day · door codes and Wi-Fi stay in <a href="arrivals.html">Arrivals</a></span></div>
+      <div class="hb-sub" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <img data-pr-cover-img src="${esc(g.cover_url || "")}" alt="" style="width:160px;height:90px;object-fit:cover;border-radius:8px;background:#EFE7D4;${g.cover_url ? "" : "display:none"}">
+        <span style="display:grid;gap:6px"><b style="color:inherit">Cover photo</b><span>Shown at the top of the House tab in the tenant app. A wide photo of the house or living room works best (JPG/PNG, under 5 MB).</span>
+          <span style="display:flex;gap:8px"><label class="btn btn-ghost tn-mini"><span data-pr-cover-lbl>${g.cover_url ? "Change photo" : "Upload photo"}</span><input type="file" name="gcover" accept="image/jpeg,image/png,image/webp" hidden></label>
+          <button type="button" class="btn btn-ghost tn-mini" data-pr-cover-rm ${g.cover_url ? "" : "hidden"}>Remove</button></span></span>
+        <input type="hidden" name="cover_url" value="${esc(g.cover_url || "")}"></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">${PR_CORE.GUIDE_TEXT.filter(([, , m]) => m <= 300).map(field).join("")}</div>
       ${PR_CORE.GUIDE_TEXT.filter(([, , m]) => m > 300).map(field).join("")}
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">${PR_CORE.GUIDE_LINKS.map(([k, l]) => `<label class="hb-sub" style="display:grid;gap:4px">${esc(l)} link<input class="form-input" name="link_${k}" type="url" maxlength="500" placeholder="https://" value="${esc((g.links && g.links[k]) || "")}"></label>`).join("")}</div>
-      ${sibs.length ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="gshare" ${GD.share ? "checked" : ""}> Also copy address, garbage, laundry, parking, quiet hours and manager to the other ${sibs.length} unit${sibs.length === 1 ? "" : "s"} in ${esc(llBuilding(name))}</label>` : ""}
+      ${sibs.length ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="gshare" ${GD.share ? "checked" : ""}> Also copy address, garbage, laundry, parking, quiet hours, manager and cover photo to the other ${sibs.length} unit${sibs.length === 1 ? "" : "s"} in ${esc(llBuilding(name))}</label>` : ""}
       ${GD.msg ? `<div class="hb-sub" role="alert" style="color:#B3261E">${esc(GD.msg)}</div>` : ""}
       <div style="display:flex;gap:8px"><button class="btn btn-primary tn-mini" type="submit" ${GD.busy ? "disabled" : ""}>${GD.busy ? "Saving…" : "Save"}</button><button class="btn btn-ghost tn-mini" type="button" data-pr-gcancel>Cancel</button></div>
     </form>`;
@@ -787,7 +798,7 @@
   async function saveGuide(f) {
     const name = f.dataset.name;
     const vals = {};
-    for (const el of f.elements) if (el.name && el.name !== "gshare") vals[el.name] = el.value;
+    for (const el of f.elements) if (el.name && el.name !== "gshare" && el.name !== "gcover") vals[el.name] = el.value;
     const who = (typeof CURRENT_USER !== "undefined" && CURRENT_USER && (CURRENT_USER.name || CURRENT_USER.email)) || "";
     const prev = guideOf(name) || {};
     const g = PR_CORE.guideFrom(vals, { at: new Date().toISOString(), by: who });
@@ -813,6 +824,32 @@
     if (typeof showToast === "function") showToast("House guide saved");
     renderDetail();
   }
+  async function uploadCover(f, file) {
+    const lbl = f.querySelector("[data-pr-cover-lbl]"), img = f.querySelector("[data-pr-cover-img]"), rm = f.querySelector("[data-pr-cover-rm]");
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 5 * 1024 * 1024) { GD.msg = "Use a JPG, PNG or WebP photo under 5 MB."; if (typeof showToast === "function") showToast(GD.msg); return; }
+    const sb = window.vmDb && window.vmDb.sb; if (!sb) return;
+    lbl.textContent = "Uploading…";
+    try {
+      const slug = String(f.dataset.name || "house").toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "house";
+      const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+      const path = `house-covers/${slug}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const up = await sb.storage.from("app-events").upload(path, file, { contentType: file.type, upsert: false });
+      if (up.error) throw up.error;
+      const url = sb.storage.from("app-events").getPublicUrl(path).data.publicUrl;
+      f.elements.namedItem("cover_url").value = url; img.src = url; img.style.display = ""; rm.hidden = false; lbl.textContent = "Change photo";
+    } catch (e) { lbl.textContent = "Upload photo"; if (typeof showToast === "function") showToast("Couldn't upload the photo. Please try again."); }
+  }
+  document.addEventListener("change", (e) => {
+    const f = e.target && e.target.closest && e.target.closest("#pr-gform");
+    if (f && e.target.name === "gcover") { uploadCover(f, e.target.files && e.target.files[0]); e.target.value = ""; }
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target && e.target.closest && e.target.closest("[data-pr-cover-rm]"); if (!b) return;
+    const f = b.closest("#pr-gform"); if (!f) return;
+    f.elements.namedItem("cover_url").value = ""; const img = f.querySelector("[data-pr-cover-img]"); img.removeAttribute("src"); img.style.display = "none"; b.hidden = true;
+    f.querySelector("[data-pr-cover-lbl]").textContent = "Upload photo";
+  });
   document.addEventListener("submit", (e) => {
     if (!e.target || e.target.id !== "pr-gform") return;
     e.preventDefault();
