@@ -1966,6 +1966,11 @@ tr.lpp-a3 td{background:rgba(217,164,0,.10)}tr.lpp-a5 td{background:rgba(234,120
   .m-folds.m-open > select{flex:1 1 calc(50% - 4px) !important;min-width:0 !important;max-width:none !important;width:auto !important}
 }
 </style>
+<style>
+html.vm-booting .app{visibility:hidden}
+html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28px;height:28px;margin:-14px 0 0 -14px;border:3px solid var(--line,#e8ddd2);border-top-color:var(--red,#b8392b);border-radius:50%;animation:vmBootSpin .8s linear infinite;z-index:99999}
+@keyframes vmBootSpin{to{transform:rotate(360deg)}}
+</style>
 <!-- ============ Auth gate — runs before body renders ============
      Redirects unauthenticated visitors to signin.html. -->
 <script>
@@ -1993,6 +1998,18 @@ tr.lpp-a3 td{background:rgba(217,164,0,.10)}tr.lpp-a5 td{background:rgba(234,120
     location.replace('signin.html' + (next && next !== '%2F' ? '?next=' + next : ''));
   }
   if (hasSession) {
+    // Boot cover: the page ships with placeholder numbers and no user, so keep it
+    // hidden until the data hydrate ('data') and the signed-in profile ('team')
+    // have both finished. Safety net: show it anyway after 15 s.
+    try {
+      var de = document.documentElement, left = { data: 1, team: 1 };
+      de.classList.add('vm-booting');
+      window.vmBootDone = function (part) {
+        delete left[part];
+        if (!Object.keys(left).length) de.classList.remove('vm-booting');
+      };
+      setTimeout(function () { de.classList.remove('vm-booting'); }, 15000);
+    } catch (e) {}
     try {
       var nextPath = sessionStorage.getItem('vm_next_path');
       if (nextPath && /^(cs\.html(#c=[\w-]+)?|arrivals\.html(#(access|templates))?|hr\.html|outbound\.html|relocation\.html(\?next=[\w%.\-]{0,200})?)$/.test(nextPath)) { sessionStorage.removeItem('vm_next_path'); location.replace(nextPath); }
@@ -2003,7 +2020,7 @@ tr.lpp-a3 td{background:rgba(217,164,0,.10)}tr.lpp-a5 td{background:rgba(234,120
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-11-30-salesrev1"></script>
+<script src="pms-supabase.js?v=2026-12-01-bootcover1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -21987,6 +22004,7 @@ if(_origGoToView){
   if (!window.vmDb || !window.vmDb.sb) {
     console.log("[hydrateTeam] no vmDb client, skipping");
     showIdentityBlock("error", "");
+    if (window.vmBootDone) window.vmBootDone('team');
     return;
   }
   const sb = window.vmDb.sb;
@@ -22122,6 +22140,8 @@ if(_origGoToView){
   } catch(e) {
     console.error("[hydrateTeam] threw:", e);
     if (!CURRENT_USER || !CURRENT_USER.email) showIdentityBlock("error", "");
+  } finally {
+    if (window.vmBootDone) window.vmBootDone('team');
   }
 })();
 
@@ -38042,6 +38062,10 @@ window.vmCountry = (function(){
 
   // 2. After DOM ready, hydrate and re-render
   const start = async () => {
+    try { await startInner(); }
+    finally { if (window.vmBootDone) window.vmBootDone('data'); }
+  };
+  const startInner = async () => {
     if (!window.vmDb || !window.vmDb.hydrate) {
       console.log('[vmDb] not loaded — skipping hydrate');
       return;
@@ -38057,7 +38081,8 @@ window.vmCountry = (function(){
     const fns = [
       'renderTenants','renderPropertiesGrid','renderLandlords','renderVacancies',
       'renderHomestayClients','renderHomestayFinance','renderHomestayHosts',
-      'renderDeposits','renderLeads','renderContracts','updateSidebarCounts'
+      'renderDeposits','renderLeads','renderContracts','updateSidebarCounts',
+      'refreshDashboard'
     ];
     for (const fn of fns) {
       try { if (typeof window[fn] === 'function') window[fn](); }
@@ -48669,7 +48694,7 @@ document.addEventListener("submit", (ev) => {
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
 <script src="ap.js?v=2026-11-27-ssvictor1"></script>
-<script src="properties.js?v=2026-11-30-salesrev1"></script>
+<script src="properties.js?v=2026-12-01-bootcover1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-11-29-roomchat1"></script>
