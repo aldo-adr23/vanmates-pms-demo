@@ -2020,7 +2020,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-02-leaddrag1"></script>
+<script src="pms-supabase.js?v=2026-12-02-wonsearch1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -33090,6 +33090,14 @@ function mlSearchMatch(l, q){
   return [l.name, l.email, l.phone, l.city, l.source, l.message, l.preference, l.id]
     .map(x => String(x == null ? '' : x).toLowerCase()).join(' ').includes(s);
 }
+// Won leads of ANY rep matching the client search, newest close first (Sergio 2026-12-02: so a rep
+// sees a returning client already booked, and doesn't open a duplicate lead). Empty search → none.
+function mlWonMatches(all, q, limit){
+  if(!String(q || '').trim()) return [];
+  const at = l => mlTs(l.deal && l.deal.closed_at) || mlTs(l.last_touched_at) || mlTs(l.created_at) || 0;
+  return (all || []).filter(l => mlRegular(l) && (l.status || '') === 'won' && mlSearchMatch(l, q))
+    .sort((a, b) => at(b) - at(a)).slice(0, limit || 25);
+}
 // Leads this rep marked lost in the last `days` days, newest first.
 function myLostLeads(all, email, nowMs, days){
   const me = String(email || '').toLowerCase();
@@ -34337,7 +34345,7 @@ function renderLeadsChrome(mode){
     ? `<span class="ml-chip" data-lv-clear="1">Showing: ${FOCUS[LEAD_VIEW.focus] || esc(LEAD_VIEW.focus)} ✕</span>` : '';
   const qEl = document.getElementById('leads-q');
   if(qEl){ const on = mlSearchModes(mode); qEl.style.display = on ? '' : 'none';
-    qEl.placeholder = mode === 'fu' ? 'Search follow ups: name, email, phone…' : mode === 'pp' ? 'Search payment pending: name, email, phone…' : 'Search my leads: name, email, phone, city…'; }
+    qEl.placeholder = mode === 'fu' ? 'Search follow ups: name, email, phone…' : mode === 'pp' ? 'Search payment pending: name, email, phone…' : 'Search my leads + won clients: name, email, phone, city…'; }
   const arrTools = document.getElementById('leads-arr-tools');
   const noArr = mode === 'team' || mode === 'inbox';
   if(arrTools){ arrTools.style.display = noArr ? 'none' : ''; arrTools.innerHTML = noArr ? '' : leadArrToolsHtml(); }
@@ -34375,6 +34383,21 @@ function leadArrOf(l){ return lmiOf(l, leadPayloadOf(l)); }
 // The client search box (leads-q) shows on My leads, Follow up and Payment pending; All leads keeps its own.
 var ML_Q = '';
 function mlSearchModes(mode){ return mode === 'mine' || mode === 'fu' || mode === 'pp'; }
+// "Won · already customers": won leads (any rep) matching the client search box. Not narrowed by the arrival filter.
+function mlWonSearchHtml(){
+  const q = mlSearchModes(leadsViewMode()) ? ML_Q.trim() : '';
+  const won = mlWonMatches(leads, q, 25);
+  if(!q) return '';
+  const rows = won.map(l => {
+    const d = l.deal || {}, when = d.closed_at || l.last_touched_at || l.created_at;
+    const det = [when ? 'Won ' + fmtDate(when) : 'Won', l.claimed_by ? 'by ' + leadsRepName(l.claimed_by) : '', d.room || l.roomName || '', l.email || '', l.phone || '']
+      .filter(Boolean).map(esc).join(' · ');
+    return `<div class="ml-row" data-ml-lead="${esc(l.id)}"><div class="ml-main"><div class="name-main">${esc(l.name || '—')} <span class="badge" style="background:rgba(31,157,87,.12);color:#1f7a45">Won</span></div>
+      <div class="name-sub">${det}</div></div></div>`;
+  }).join('');
+  return `<div class="ml-sec"><span>Won · already customers (all reps)</span><span>${won.length}</span></div>` +
+    (rows || `<div class="card-sub" style="padding:8px 2px">No won lead matches “${esc(q)}”.</div>`);
+}
 function leadArrApply(list){
   const q = mlSearchModes(leadsViewMode()) ? ML_Q : '';
   return lmiSort((list || []).filter(l => lmiMatches(leadArrOf(l), LEAD_ARR) && mlSearchMatch(l, q)), LEAD_ARR.sort, { arr: leadArrOf, act: leadLastActivity });
@@ -34587,7 +34610,7 @@ function renderMyLeads(){
       <button class="btn btn-mini" type="button" data-ml-bulk="clear" aria-label="Clear selection">✕</button>
     </div>` : '';
   box.innerHTML = viewing + `<div class="ml-head">${soldCard}${pipeCard}</div>` +
-    `<div class="card card-pad">${leadArrNote(shownOpen, open)}${open ? (ML_Q.trim() && !shownOpen ? `<div class="card-sub">No open leads match “${esc(ML_Q.trim())}”.</div>` : listHtml) : '<div class="card-sub">No open leads. Claim one from <b>All leads</b>.</div>'}${fuHtml}${lppHtml}${closedHtml}${lostHtml}</div>` + bulk;
+    `<div class="card card-pad">${leadArrNote(shownOpen, open)}${open ? (ML_Q.trim() && !shownOpen ? `<div class="card-sub">No open leads match “${esc(ML_Q.trim())}”.</div>` : listHtml) : '<div class="card-sub">No open leads. Claim one from <b>All leads</b>.</div>'}${fuHtml}${lppHtml}${closedHtml}${lostHtml}${mlWonSearchHtml()}</div>` + bulk;
 }
 
 async function mlAct(kind, id){
@@ -34926,6 +34949,8 @@ function renderPayPending(){
     ${filters}${leadArrNote(rows.length, pf.length)}
     ${rows.length ? `<div style="overflow-x:auto"><table class="lpp-table"><thead><tr><th>Customer</th><th>Sales rep</th><th class="right">Amount pending</th><th>Payment link</th><th class="right">Days pending</th><th>Next reminder</th><th>Last contact</th><th>Reminder status</th></tr></thead><tbody>${body}</tbody></table></div>`
       : `<div class="card-sub" style="padding:8px 2px">${mine.length ? 'No leads match these filters.' : 'No leads in Payment pending. Move a lead here from its Status when the customer has the payment link.'}</div>`}
+ 
+    ${mlWonSearchHtml()}
   </div>`;
 }
 
@@ -35070,6 +35095,8 @@ function renderFollowUp(){
     ${filters}${leadArrNote(shown, rows.length)}
     ${shown ? lfuListHtml(rows, now, today, admin)
       : `<div class="card-sub" style="padding:8px 2px">${mine.length ? 'No leads match these filters.' : 'No leads in Follow up. Move a lead here from its Status when the customer wants to talk later.'}</div>`}
+ 
+    ${mlWonSearchHtml()}
   </div>`;
 }
 
@@ -37685,7 +37712,7 @@ document.getElementById('lead-status') && document.getElementById('lead-status')
     const r = e.target.closest('[data-ml-lead]'); if(r) openLead(r.dataset.mlLead);
   });
   on('leads-pp', 'change', e => { const f = e.target.closest('[data-lpp-f]'); if(f){ LPP_FILTERS[f.dataset.lppF] = f.value; renderPayPending(); } });
-  on('leads-pp', 'click', e => { if(e.target.closest('a')) return; const r = e.target.closest('[data-lpp-row]'); if(r) openLead(r.dataset.lppRow); });
+  on('leads-pp', 'click', e => { if(e.target.closest('a')) return; const r = e.target.closest('[data-lpp-row],[data-ml-lead]'); if(r) openLead(r.dataset.lppRow || r.dataset.mlLead); });
   on('leads-inbox', 'click', e => { const r = e.target.closest('[data-inb-row]'); if(r) openLead(r.dataset.inbRow); });
   on('leads-inbox', 'change', e => { const f = e.target.closest('[data-inb-f]'); if(!f) return;
     if(f.dataset.inbF === 'rep') INBOX_FILTERS.rep = f.value; else INBOX_FILTERS.waiting = f.value === '1'; renderLeadInbox(); });
@@ -48719,7 +48746,7 @@ document.addEventListener("submit", (ev) => {
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
 <script src="ap.js?v=2026-11-27-ssvictor1"></script>
-<script src="properties.js?v=2026-12-02-leaddrag1"></script>
+<script src="properties.js?v=2026-12-02-wonsearch1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-11-29-roomchat1"></script>
