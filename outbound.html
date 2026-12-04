@@ -251,6 +251,30 @@ details.dsec > summary::before { content: '▸'; color: var(--muted); }
 details.dsec[open] > summary::before { content: '▾'; }
 details.dsec > summary:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; border-radius: var(--radius); }
 details.dsec > .in { padding: 0 12px 12px; }
+/* ---- 2026-12-03 sending safety (critique F1-F12) ---- */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.chk .ai { display: block; font-size: 12px; color: var(--muted); font-weight: 500; margin-top: 1px; overflow-wrap: anywhere; }
+.prev { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--cream); }
+.prev > summary { cursor: pointer; padding: 8px 12px; font-size: 12.5px; font-weight: 700; list-style: none; display: flex; gap: 8px; align-items: center; }
+.prev > summary::-webkit-details-marker { display: none; }
+.prev > summary::before { content: '▸'; color: var(--muted); }
+.prev[open] > summary::before { content: '▾'; }
+.prev > summary:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; border-radius: 10px; }
+.prev .mail { margin: 0 8px 8px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.prev .mail .sub { font-weight: 700; margin-bottom: 8px; white-space: normal; }
+.prev .mail .foot { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--muted); }
+.ren { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ren .inp { flex: 1; min-width: 200px; width: auto; }
+dialog.dlg { border: 0; border-radius: var(--radius); padding: 0; width: min(500px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); box-shadow: 0 18px 50px rgba(43,33,26,.28); }
+dialog.dlg::backdrop { background: var(--scrim); }
+dialog.dlg .in { padding: 18px 20px 6px; font-size: 13.5px; }
+dialog.dlg h2 { font-family: var(--serif); font-size: 21px; line-height: 1.2; margin: 0 0 10px; }
+dialog.dlg p { margin: 0 0 10px; }
+dialog.dlg .who { margin: 0 0 12px; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; }
+dialog.dlg .who li { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+dialog.dlg .who li:last-child { border-bottom: 0; }
+dialog.dlg .who b { font-variant-numeric: tabular-nums; }
+dialog.dlg .actions { justify-content: flex-end; padding: 12px 20px 16px; margin: 0; }
 @media (max-width: 640px) {
   .kv { grid-template-columns: 1fr; }
   .tbl .hide-sm { display: none; }
@@ -281,6 +305,8 @@ details.dsec > .in { padding: 0 12px 12px; }
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" hidden aria-label="Prospect"></aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="sr" id="say" aria-live="assertive"></div>
+<dialog class="dlg" id="dlg" aria-labelledby="dlgT"></dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
@@ -315,6 +341,32 @@ details.dsec > .in { padding: 0 12px 12px; }
   function st(cls, t) { return '<span class="st ' + (cls || '') + '">' + esc(t) + '</span>'; }
   function isMgr() { return S.me && (S.me.role === 'admin' || S.me.role === 'manager'); }
   function canWrite() { return S.me && S.me.role !== 'viewer'; }
+  // 2026-12-03 critique F3/F4/F5: names that are really page titles, and where (country, time zone) a company is
+  var TITLE_RX = /(\b(best|ranking|how to|what is|about us|contact us|our team|list of|blog|news|webinar|seminar|events?)\b|\b\d+\s+(best|top)\b|\btop\s+\d+\b|\b20\d\d\b|一覧|紹介|会社概要|お問い合わせ|ランキング|おすすめ|比較|とは|まとめ|セミナー|イベント|スタッフ|소개|목록|추천|순위|\s[|｜»]\s?|｜)/i;
+  function suspectName(p) { var n = String((p && p.company_name) || ''); return n.length > 60 || TITLE_RX.test(n); }
+  function nameOf(p) { return suspectName(p) && p.normalized_domain ? p.normalized_domain : p.company_name; }
+  var COUNTRY = { CA: 'Canada', JP: 'Japan', KR: 'Korea' }, ZONE = { JP: 'Asia/Tokyo', KR: 'Asia/Seoul' };
+  function provTz(pr) { pr = String(pr || '').toUpperCase(); return ['BC', 'YT'].indexOf(pr) >= 0 ? 'America/Vancouver' : pr === 'AB' ? 'America/Edmonton' : pr === 'MB' ? 'America/Winnipeg' : ['NS', 'NB', 'PE'].indexOf(pr) >= 0 ? 'America/Halifax' : 'America/Toronto'; }
+  // the same rule as the Worker's cityTz: a Japanese/Korean city keeps its own zone even if it was saved with a Canadian one
+  function where(p) {
+    var cs = (S.settings && S.settings.cities) || [], c = cs.filter(function (x) { return x.name.toLowerCase() === String(p.city || '').toLowerCase(); })[0];
+    var k = String((c && c.country) || 'CA').toUpperCase(), tz = c ? (ZONE[k] && String(c.tz || '').indexOf('Asia/') !== 0 ? ZONE[k] : c.tz) : provTz(p.province);
+    return { country: k, name: COUNTRY[k] || k, tz: tz };
+  }
+  function theirNow(tz) { try { return new Date().toLocaleString([], { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+  function say(t) { var el = $('say'); if (!el) return; el.textContent = ''; setTimeout(function () { el.textContent = t; }, 30); }
+  // a real confirmation box (bulk sends): Cancel has the focus, and Send only works after a short pause, so a double-click cannot send
+  function askDialog(o) {
+    return new Promise(function (done) {
+      var d = $('dlg');
+      d.innerHTML = '<form method="dialog"><div class="in"><h2 id="dlgT">' + esc(o.title) + '</h2>' + o.html + '</div><div class="actions">' +
+        '<button type="submit" value="no" class="btn btn-ghost" autofocus>Cancel</button><button type="submit" value="yes" class="btn btn-primary" data-dyes disabled>' + esc(o.ok) + '</button></div></form>';
+      d.returnValue = '';
+      d.onclose = function () { done(d.returnValue === 'yes'); };
+      d.showModal();
+      setTimeout(function () { var y = d.querySelector('[data-dyes]'); if (y) y.disabled = false; }, 700);
+    });
+  }
   function link(u, label) { return u ? '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + esc(label || u) + '</a>' : ''; }
 
   async function token() { var s = await sb.auth.getSession(); return s && s.data && s.data.session ? s.data.session.access_token : ''; }
@@ -378,7 +430,9 @@ details.dsec > .in { padding: 0 12px 12px; }
   async function renderToday() {
     var mgr = isMgr(), rep = S.me.role === 'rep', team = (mgr && !S.todayRep) || (!mgr && !rep);
     var r = await Promise.all([soft(call('GET', '/queue' + repQ('?'))), soft(call('GET', '/followups?state=REPLIED' + repQ('&'))), soft(call('GET', '/followups' + repQ('?'))),
-      team ? soft(call('GET', '/dashboard')) : soft(call('GET', '/numbers' + repQ('?'))), soft(call('GET', '/prospects?status=replied&limit=200' + repQ('&')))]);
+      team ? soft(call('GET', '/dashboard')) : soft(call('GET', '/numbers' + repQ('?'))), soft(call('GET', '/prospects?status=replied&limit=200' + repQ('&'))),
+      S.settings ? Promise.resolve(null) : soft(call('GET', '/settings'))]);
+    if (r[5] && r[5].settings) S.settings = r[5].settings;
     var all = r[0].cards || [], running = r[2].followups || [], soon = Date.now() + 86400000;
     // a reply stays to answer until someone marks the outcome (meeting, not interested…): the company is still "replied"
     var open0 = {}; (r[4].prospects || []).forEach(function (p) { open0[p.id] = 1; });
@@ -443,7 +497,7 @@ details.dsec > .in { padding: 0 12px 12px; }
     }
     var k = T.dash || {};
     return '<div class="tiles">' + tile(k.active_sequences || 0, 'Companies getting emails') + tile(k.discovered_today || 0, 'New companies found today') + '</div>' +
-      fun('All time, whole team', [['Replied', k.replies || 0], ['Good replies', k.positive_replies || 0], ['Meetings', k.meetings || 0], ['Partners', k.partners || 0]],
+      fun('All time, whole team', [['Replied', k.replies || 0], ['Good replies', k.positive_replies || 0], ['Meetings', k.meetings || 0], ['Partners won', k.partners || 0]],
         'Bookings ' + esc(k.bookings || 0) + ' · revenue ' + esc(money(k.revenue_cents)) + '. Per rep in Results.');
   }
   function drawTodaySection() {
@@ -615,6 +669,34 @@ details.dsec > .in { padding: 0 12px 12px; }
   }
   function qCard(pid) { return (S.queue || []).filter(function (c) { return c.prospect.id === pid; })[0]; }
   function qContact(card) { return card.contacts.filter(function (c) { return c.id === card.contact_id; })[0] || card.contacts[0]; }
+  // F3: a company name that reads like a web page title; one click to rename it
+  function renameHtml(p) {
+    return '<div class="banner" style="margin:8px 0 0">The name looks like a web page title: “' + esc(p.company_name) + '”. Check the site and give the company its real name.' +
+      '<div class="ren" data-ren="' + esc(p.id) + '"><input class="inp" data-rename aria-label="Company name" placeholder="Real company name"><button type="button" class="btn btn-ghost" data-renamego>Rename</button></div></div>';
+  }
+  function whereHtml(p) {
+    var w = where(p), now = theirNow(w.tz);
+    return '<dt>Where</dt><dd>' + esc(w.name) + (now ? ' · their time now ' + esc(now) : '') + ' <span class="muted">(sends weekdays 9–5 their time)</span></dd>';
+  }
+  // F6: the whole email as it will arrive. The greeting, signature and CASL footer come from the Worker (built like the real send);
+  // the subject and message are the ones on screen, so edits show at once.
+  function prevHtml(eid) { return eid ? '<details class="prev" data-prev="' + esc(eid) + '" open><summary>The whole email as it will arrive</summary><div class="mail" data-wait><span class="muted">Loading…</span></div></details>' : ''; }
+  function fillPreviews(root) {
+    [].slice.call((root || document).querySelectorAll('.prev[data-prev]')).forEach(function (d) {
+      var eid = d.getAttribute('data-prev'); S.prev = S.prev || {};
+      if (S.prev[eid] && S.prev[eid].then) return;
+      if (S.prev[eid]) return drawPreview(d);
+      S.prev[eid] = call('GET', '/enrollments/' + eid + '/preview').then(function (v) { S.prev[eid] = v; document.querySelectorAll('.prev[data-prev="' + eid + '"]').forEach(drawPreview); })
+        .catch(function (e) { delete S.prev[eid]; var m = d.querySelector('.mail'); if (m) m.innerHTML = '<span class="muted">Could not load the preview: ' + esc(e.message) + '</span>'; });
+    });
+  }
+  function drawPreview(d) {
+    var v = (S.prev || {})[d.getAttribute('data-prev')], m = d.querySelector('.mail'); if (!v || v.then || !m) return;
+    var box = d.closest('[data-qp], [data-enr]'), subj = box && box.querySelector('[data-qsubj], [data-ef="subject"]'), body = box && box.querySelector('[data-qbody], [data-ef="body"]');
+    m.innerHTML = '<div class="sub">' + esc(subj ? subj.value : '') + '</div>' + esc(v.greeting) + '\n\n' + esc(body ? body.value.trim() : '') + '\n\n' +
+      esc(v.signature || 'The rep') + '\nVanmates · ' + esc(v.signature ? v.signature + '\'s' : 'the rep\'s') + ' Gmail address' +
+      '<div class="foot">' + (v.sender_address_missing ? '<b>No sender address yet: nothing can be sent until an admin adds it in Settings.</b>\n' : '') + esc(v.footer) + '</div>';
+  }
   function qListHtml(cards) {
     var skipped = S.qSkip || [];
     cards.sort(function (a, b) { return skipped.indexOf(a.prospect.id) - skipped.indexOf(b.prospect.id); });   // skipped go last, in skip order
@@ -624,22 +706,41 @@ details.dsec > .in { padding: 0 12px 12px; }
   // not sent to a manager, or already approved). Doubtful ones stay for a person to check one by one.
   function qClean(card) {
     var c = qContact(card), comp = c.compliance || {}, ch = comp.checks || {};
+    if (suspectName(card.prospect)) return false;   // a page title is not a company: a person looks first (F3)
     if (comp.status === 'approved') return true;
     return !c.needs_manager && comp.lawful_basis === 'conspicuous_publication' && ch.published_on_own_site === true && !ch.statement && !ch.escalated_by;
   }
+  function countBy(list, f) { var m = {}; list.forEach(function (x) { var k = f(x); m[k] = (m[k] || 0) + 1; }); return Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).map(function (k) { return [k, m[k]]; }); }
   function qBulkHtml(cards) {
-    var n = cards.filter(qClean).length;
+    var clean = cards.filter(qClean), n = clean.length;
     if (!n) return '';
+    var titles = cards.filter(function (c) { return suspectName(c.prospect); }).length, doubt = cards.length - n - titles;
+    var reps = countBy(clean, function (c) { return c.prospect.rep_name || 'No rep'; });
+    // F12: say whose Gmail the emails leave from
+    var from = reps.length > 1 || isMgr() ? 'From ' + reps.map(function (x) { return x[0] + '\'s Gmail ' + x[1]; }).join(' · ') + '. ' : '';
     return '<div class="toolbar" id="qBulk" style="margin:8px 0 12px"><button type="button" class="btn btn-primary" data-qall>Approve &amp; send all (' + n + ')</button>' +
-      '<button type="button" class="btn btn-ghost" data-qstop hidden>Stop</button><span class="small muted" id="qBulkMsg">' +
-      (n < cards.length ? (cards.length - n) + (cards.length - n === 1 ? ' doubtful contact stays' : ' doubtful contacts stay') + ' for one-by-one review. ' : '') +
+      '<button type="button" class="btn btn-ghost" data-qstop hidden>Stop</button><span class="small muted" id="qBulkMsg">' + esc(from) +
+      (doubt > 0 ? doubt + (doubt === 1 ? ' doubtful contact stays' : ' doubtful contacts stay') + ' for one-by-one review. ' : '') +
+      (titles ? titles + (titles === 1 ? ' company whose name looks like a page title stays' : ' companies whose names look like page titles stay') + ' for a person to check. ' : '') +
       'Each email is written by the AI and sent as is: open a card first if you want to read or change it.</span></div>';
   }
   async function qBulk(b) {
     var cards = [].slice.call(document.querySelectorAll('#qList [data-qp]')).map(function (el) { return qCard(el.getAttribute('data-qp')); }).filter(function (c) { return c && qClean(c); });
     if (!cards.length) return toast('Nothing clean to approve');
-    if (!confirmTwice(b, S.me.send_mode === 'live' && !S.me.sending_off ? 'Press again: email ' + cards.length + ' companies' : 'Press again to approve ' + cards.length)) return;
     if (S.busy) return;
+    // F1/F12: a real confirmation that says how many, from whose Gmail, to which countries, and what gets recorded
+    var live = S.me.send_mode === 'live' && !S.me.sending_off, seen = S.qSeen || {};
+    var unseen = cards.filter(function (c) { return !seen[c.prospect.id]; }).length;
+    var abroad = countBy(cards.filter(function (c) { return where(c.prospect).country !== 'CA'; }), function (c) { return where(c.prospect).name; });
+    var yes = await askDialog({
+      title: live ? 'Email ' + plural(cards.length, 'company', 'companies') + ' now?' : 'Approve ' + plural(cards.length, 'first email', 'first emails') + '?',
+      ok: live ? 'Send ' + plural(cards.length, 'email', 'emails') : 'Approve ' + cards.length,
+      html: '<p>' + (live ? 'Each first email goes <b>to the real company</b>, from the rep\'s own Gmail:' : 'Test mode: only the test recipients get email. By rep:') + '</p>' +
+        '<ul class="who">' + countBy(cards, function (c) { return c.prospect.rep_name || 'No rep'; }).map(function (x) { return '<li><span>' + esc(x[0]) + '\'s Gmail</span><b>' + esc(x[1]) + '</b></li>'; }).join('') + '</ul>' +
+        (unseen ? '<p>' + plural(unseen, 'card was', 'cards were') + ' never on screen, so nobody read those emails. They go out as the AI wrote them.</p>' : '') +
+        (abroad.length ? '<p><b>' + abroad.map(function (x) { return x[1] + ' in ' + x[0]; }).join(', ') + '.</b> The permission checks are Canada\'s CASL rules; that country\'s own anti-spam law applies too.</p>' : '') +
+        '<p class="small muted">The permission record for each contact will say the research (AI) found the address and that you approved it in bulk' + (unseen ? ', and whether the card was on screen' : '') + '.</p>' });
+    if (!yes) return;
     S.busy = true; S.qStop = false; b.disabled = true;
     var stopBtn = document.querySelector('[data-qstop]'); if (stopBtn) stopBtn.hidden = false;
     var msg = $('qBulkMsg'), ok = 0, later = 0, failed = [];
@@ -656,9 +757,11 @@ details.dsec > .in { padding: 0 12px 12px; }
         var subj = el && el.querySelector('[data-qsubj]'), body = el && el.querySelector('[data-qbody]');
         var r = await call('POST', '/queue/approve', {
           enrollment_id: c.enrollment.id, contact_id: c.id, subject: subj ? subj.value : c.enrollment.draft_subject, body: body ? body.value : c.enrollment.draft_body,
-          basis_evidence: comp.lawful_basis === 'conspicuous_publication' && comp.basis_evidence ? comp.basis_evidence : 'Published on ' + (comp.evidence_url || c.source_url || card.prospect.website_url || 'their website') + ' (checked by ' + S.me.name + ')',
+          // F2: an honest record. Research (AI) checked the site; the person approved in bulk, often without opening the card.
+          basis_evidence: (comp.lawful_basis === 'conspicuous_publication' && comp.basis_evidence ? comp.basis_evidence + ' (research by AI).' : 'Research (AI) found this address published on ' + (comp.evidence_url || c.source_url || card.prospect.website_url || 'their website') + ', with no statement refusing email.') +
+            ' Bulk-approved by ' + S.me.name + (seen[pid] ? '' : ' without opening the card') + '.',
           evidence_url: comp.evidence_url || c.source_url,
-          checks: { published_on_own_site: true, role_relevant: true, no_unsolicited_statement: true, bulk: true } });
+          checks: { published_on_own_site: true, role_relevant: true, no_unsolicited_statement: true, bulk: true, found_by: 'ai', approved_by: S.me.name, via: 'bulk', card_seen: !!seen[pid] } });
         if (r.sent) ok++; else if (r.scheduled_for) later++; else failed.push(card.prospect.company_name + ': ' + ((r.verdict && r.verdict.message) || 'approved, not sent'));
         if (el) el.remove();
         S.queue = (S.queue || []).filter(function (x) { return x.prospect.id !== pid; });
@@ -675,25 +778,33 @@ details.dsec > .in { padding: 0 12px 12px; }
   function qCardHtml(card) {
     var p = card.prospect, c = qContact(card), comp = c.compliance || {}, ch = comp.checks || {}, e = c.enrollment;
     var approved = comp.status === 'approved';
-    var h = '<div class="qhead"><h3>' + esc(p.company_name) + '</h3>' + scoreHtml(p) + '<span class="muted small">' + esc([p.city, p.province].filter(Boolean).join(', ')) + (p.website_url ? ' · ' + link(p.website_url, p.normalized_domain || p.website_url) : '') + '</span>' +
+    var h = '<div class="qhead"><h3>' + esc(nameOf(p)) + '</h3>' + scoreHtml(p) + '<span class="muted small">' + esc([p.city, p.province].filter(Boolean).join(', ')) + (p.website_url ? ' · ' + link(p.website_url, p.normalized_domain || p.website_url) : '') + '</span>' +
       '<span style="flex:1"></span><span class="small">Rep: <b>' + esc(p.rep_name || '') + '</b></span></div>';
+    if (suspectName(p)) h += renameHtml(p);
     if (p.score_explanation) h += '<div class="small muted" style="margin-top:4px">' + esc(p.score_explanation) + '</div>';
     h += '<dl class="qmeta"><dt>To</dt><dd>' + (card.contacts.length > 1
       ? '<select class="sel" data-qcontact>' + card.contacts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === c.id ? ' selected' : '') + '>' + esc((x.full_name ? x.full_name + ' · ' : '') + x.email) + '</option>'; }).join('') + '</select>'
       : esc((c.full_name ? c.full_name + ' · ' : '') + c.email)) + (c.job_title ? ' <span class="muted">(' + esc(c.job_title) + ')</span>' : '') + '</dd>' +
-      '<dt>Found on</dt><dd>' + (comp.evidence_url || c.source_url ? link(comp.evidence_url || c.source_url) : '<span class="muted">not recorded</span>') + '</dd></dl>';
-    var rep = !isMgr(), nm = !approved && c.needs_manager;
+      '<dt>Found on</dt><dd>' + (comp.evidence_url || c.source_url ? link(comp.evidence_url || c.source_url) : '<span class="muted">not recorded</span>') + '</dd>' +
+      whereHtml(p) + '</dl>';
+    var rep = !isMgr(), nm = !approved && c.needs_manager, wh = where(p);
+    // F5: outside Canada, CASL is not the only law
+    if (wh.country !== 'CA') h += '<div class="banner">This company is in <b>' + esc(wh.name) + '</b>. The checks below are Canada\'s CASL rules; ' + esc(wh.name) + '\'s own anti-spam law applies too' +
+      (wh.country === 'KR' ? ' (Korea\'s may need their consent before an advertising email)' : '') + '. Ask a manager if you are unsure.</div>';
     if (ch.statement) h += '<div class="banner red">The site says: “' + esc(String(ch.statement).replace(/[.\s]+$/, '')) + '”. ' + (rep ? 'A manager has to decide on this one.' : 'Do not email under “published address”: reject, or use Other basis.') + '</div>';
     else if (!approved && comp.lawful_basis === 'none') h += '<div class="banner">Research did not see this email on the company\'s own website. ' + (rep ? 'A manager has to approve it.' : 'Open the page and check before ticking, or use Other basis.') + '</div>';
     if (!approved && ch.escalated_by) h += '<div class="banner">Sent to a manager by ' + esc(ch.escalated_by) + (ch.escalated_note ? ': ' + esc(ch.escalated_note) : '') + '</div>';
     if (rep && nm) h += '';
     else if (approved) h += '<div class="qchecks"><span class="small">' + st('ok', 'Contact approved') + ' ' + esc((comp.lawful_basis || '').replace(/_/g, ' ')) + '</span></div>';
     else {
-      var own = ch.published_on_own_site === true, nus = ch.no_unsolicited_statement !== false && !ch.statement;
+      // F18: the AI's finding is shown next to each box; the role check is the person's own call, so it starts unticked
+      var own = ch.published_on_own_site === true, nus = ch.no_unsolicited_statement !== false && !ch.statement, src = comp.evidence_url || c.source_url;
       h += '<div class="qchecks">' +
-        '<label class="chk"><input type="checkbox" data-qchk="own"' + (own ? ' checked' : '') + '> Published on their own website (not a directory)</label>' +
-        '<label class="chk"><input type="checkbox" data-qchk="role"' + (own ? ' checked' : '') + '> Our message fits this person\'s business role</label>' +
-        '<label class="chk"><input type="checkbox" data-qchk="nus"' + (nus ? ' checked' : '') + '> No “no unsolicited email” statement on the site</label></div>';
+        '<label class="chk"><input type="checkbox" data-qchk="own"' + (own ? ' checked' : '') + '><span>Published on their own website (not a directory)<span class="ai">' +
+          (own ? 'Research (AI) found it' + (src ? ' on ' + esc(String(src).replace(/^https?:\/\//, '').slice(0, 70)) : '') + '. Open the page if in doubt.' : 'Research (AI) did not find it on their own site.') + '</span></span></label>' +
+        '<label class="chk"><input type="checkbox" data-qchk="role"><span>Our message fits this person\'s business role<span class="ai">Your call: the AI does not check this. ' +
+          (c.job_title ? 'Their role: ' + esc(c.job_title) + '.' : c.full_name ? 'No role listed.' : 'A general inbox (' + esc(c.email || '') + ').') + '</span></span></label>' +
+        '<label class="chk"><input type="checkbox" data-qchk="nus"' + (nus ? ' checked' : '') + '><span>No “no unsolicited email” statement on the site<span class="ai">' + (nus ? 'Research (AI) found none.' : 'Research (AI) found one.') + '</span></span></label></div>';
     }
     h += '<div class="qmail">';
     if (rep && nm) h += '<div class="muted small">The first email is written once a manager approves the contact.</div>';
@@ -702,7 +813,7 @@ details.dsec > .in { padding: 0 12px 12px; }
     else if (!e.draft_body) h += '<div class="banner red">The first email could not be written: ' + esc(e.last_error) + '</div><button type="button" class="btn btn-ghost" data-qretry>Try again</button>';
     else h += '<label class="fl">Subject<input class="inp" data-qsubj value="' + esc(e.draft_subject || '') + '"></label>' +
       '<label class="fl" style="margin-top:8px">Message (greeting, ' + esc(p.rep_name || 'the rep') + '\'s signature, our address and the unsubscribe link are added automatically)<textarea class="inp" data-qbody rows="9">' + esc(e.draft_body) + '</textarea></label>' +
-      ((e.attachments || []).length ? '<div class="small muted" style="margin-top:6px">📎 Attached from the strategy: ' + esc(e.attachments.join(', ')) + '</div>' : '');
+      ((e.attachments || []).length ? '<div class="small muted" style="margin-top:6px">📎 Attached from the strategy: ' + esc(e.attachments.join(', ')) + '</div>' : '') + prevHtml(e.id);
     h += '</div><div class="actions">' + (rep && nm ? (ch.escalated_by ? '<button type="button" class="btn btn-ghost" disabled>Waiting for a manager</button>' : '') : '<button type="button" class="btn btn-primary" data-qapprove>Approve &amp; send</button>') +
       '<button type="button" class="btn btn-ghost" data-qskip>Skip</button>' +
       (approved ? '' : '<button type="button" class="btn btn-ghost" data-qreject>Do not contact</button>') +
@@ -715,9 +826,9 @@ details.dsec > .in { padding: 0 12px 12px; }
     var card = qCard(el.getAttribute('data-qp')); if (!card) return;
     var c = qContact(card), ch = (c.compliance && c.compliance.checks) || {};
     var ok = !!(c.enrollment && c.enrollment.draft_body) && !ch.statement && [].slice.call(el.querySelectorAll('[data-qchk]')).every(function (x) { return x.checked; });
-    var btn = el.querySelector('[data-qapprove]'); if (btn) btn.disabled = !ok;
+    var btn = el.querySelector('[data-qapprove]'); if (btn) { btn.disabled = !ok; btn.title = ok ? '' : 'Tick the three checks first'; }
   }
-  function qRedraw(pid) { var el = document.querySelector('[data-qp="' + pid + '"]'); if (!el) return; el.innerHTML = qCardHtml(qCard(pid)); qSync(el); }
+  function qRedraw(pid) { var el = document.querySelector('[data-qp="' + pid + '"]'); if (!el) return; el.innerHTML = qCardHtml(qCard(pid)); qSync(el); fillPreviews(el); }
   async function qDraft(pid, retry) {
     var card = qCard(pid); if (!card) return;
     var c = qContact(card);
@@ -734,6 +845,7 @@ details.dsec > .in { padding: 0 12px 12px; }
     // draft the first email for the next few cards only: no AI cost for cards nobody reaches
     var els = [].slice.call(document.querySelectorAll('[data-qp]'));
     els.forEach(qSync);
+    fillPreviews(document);
     qWatch(els);
     for (var i = 0; i < Math.min(3, els.length); i++) await qDraft(els[i].getAttribute('data-qp'));
   }
@@ -748,6 +860,7 @@ details.dsec > .in { padding: 0 12px 12px; }
         if (!en.isIntersecting) { clearTimeout(en.target._qT); return; }
         en.target._qT = setTimeout(function () {
           if (!document.body.contains(en.target)) return;
+          (S.qSeen = S.qSeen || {})[pid] = 1;   // on screen long enough to read: recorded as "card seen" by bulk approve
           S.qChain = (S.qChain || Promise.resolve()).then(function () { return qDraft(pid); }).catch(function () {});
         }, 600);
       });
@@ -785,7 +898,7 @@ details.dsec > .in { padding: 0 12px 12px; }
     }
     if (S.busy) return;
     if (b.hasAttribute('data-qreject')) {
-      if (!confirmTwice(b, 'Press again: never contact ' + (c.email || 'them'))) return;
+      if (!confirmTwice(b, 'Press again: never contact ' + (c.email || 'them') + ' (permanent)')) return;
       S.busy = true;
       try { await call('POST', '/contacts/' + c.id + '/compliance', { decision: 'reject' }); toast('Rejected: ' + c.email + ' will not be contacted'); }
       catch (e) { fail(e); return; } finally { S.busy = false; }
@@ -801,9 +914,11 @@ details.dsec > .in { padding: 0 12px 12px; }
       try {
         var r = await call('POST', '/queue/approve', {
           enrollment_id: c.enrollment.id, contact_id: c.id, subject: el.querySelector('[data-qsubj]').value, body: el.querySelector('[data-qbody]').value,
-          basis_evidence: comp.lawful_basis === 'conspicuous_publication' && comp.basis_evidence ? comp.basis_evidence : 'Published on ' + (comp.evidence_url || c.source_url || card.prospect.website_url || 'their website') + ' (checked by ' + S.me.name + ')',
+          // F2: research (AI) found the address; this person ticked the three checks on the card
+          basis_evidence: (comp.lawful_basis === 'conspicuous_publication' && comp.basis_evidence ? comp.basis_evidence + ' (research by AI).' : 'Research (AI) found this address published on ' + (comp.evidence_url || c.source_url || card.prospect.website_url || 'their website') + '.') +
+            ' Checked and approved on the card by ' + S.me.name + '.',
           evidence_url: comp.evidence_url || c.source_url,
-          checks: { published_on_own_site: g('own'), role_relevant: g('role'), no_unsolicited_statement: g('nus') } });
+          checks: { published_on_own_site: g('own'), role_relevant: g('role'), no_unsolicited_statement: g('nus'), found_by: 'ai', approved_by: S.me.name, via: 'card' } });
         toast(r.sent ? 'Sent to ' + c.email + ' from ' + (card.prospect.rep_name || 'the rep') + '\'s Gmail' : r.scheduled_for ? 'Approved: goes to ' + c.email + ' ' + when(r.scheduled_for) + ' (their business hours)' : 'Approved, but not sent: ' + ((r.verdict && r.verdict.message) || 'see the prospect'));
         qRemove(pid);
       } catch (e) {
@@ -814,17 +929,32 @@ details.dsec > .in { padding: 0 12px 12px; }
     }
   }
 
+  async function renameCompany(b) {
+    var box = b.closest('[data-ren]'), pid = box.getAttribute('data-ren'), name = box.querySelector('[data-rename]').value.trim();
+    if (!name) { toast('Type the company\'s real name'); return; }
+    if (suspectName({ company_name: name })) { toast('That still looks like a page title: use the company\'s own name'); return; }
+    b.disabled = true;
+    try {
+      await call('PATCH', '/prospects/' + pid, { company_name: name });
+      toast('Renamed to ' + name);
+      var card = qCard(pid); if (card) { card.prospect.company_name = name; qRedraw(pid); }
+      if (S.drawer && S.drawer.prospect.id === pid) await reloadProspect();
+    } catch (e) { b.disabled = false; fail(e); }
+  }
+
   // ---------------- results (old Dashboard numbers + Analytics) ----------------
   async function renderResults() {
-    var r = await Promise.all([soft(call('GET', '/dashboard')), call('GET', '/analytics')]);
+    var r = await Promise.all([soft(call('GET', '/dashboard')), call('GET', '/analytics'), soft(call('GET', '/campaigns'))]);
     var k = r[0] || {};
+    S.campNames = {}; ((r[2] && r[2].campaigns) || []).forEach(function (c) { S.campNames[c.id] = c.name + (c.owner_rep_id && repName(c.owner_rep_id) ? ' (' + repName(c.owner_rep_id) + ')' : ''); });
+    // F7: each number says what it counts, the same way everywhere
     var groups = [
-      ['Companies', [['All companies', k.total_prospects], ['Found today', k.discovered_today], ['Good fit (score 60+)', k.qualified], ['Getting emails', k.active_sequences], ['Follow-ups in 24 h', k.followups_due_24h]]],
-      ['Results, all time', [['Replies', k.replies], ['Good replies', k.positive_replies], ['Meetings', k.meetings], ['Partners', k.partners], ['Bookings', k.bookings], ['Revenue', money(k.revenue_cents)]]],
+      ['Companies', [['All companies', k.total_prospects], ['Found today', k.discovered_today], ['Good fit (score 60+)', k.qualified], ['Getting emails', k.active_sequences], ['Follow-ups in 24 h', k.followups_due_24h, 'Follow-up emails planned for the next 24 hours']]],
+      ['Results, all time', [['Replied', k.replies, 'Companies whose email sequence ended in a reply'], ['Good replies', k.positive_replies, 'Interested, asked for a meeting, or asked a question'], ['Meetings', k.meetings, 'A meeting was booked, including companies that then became partners'], ['Partners won', k.partners, 'Became a partner through Outbound (existing partners found again are not counted)'], ['Bookings', k.bookings], ['Revenue', money(k.revenue_cents)]]],
     ];
     var h = groups.map(function (g) {
       return '<section class="dgroup"><h2 class="dhead">' + esc(g[0]) + '</h2><div class="dgrid" style="--n:' + g[1].length + '">' + g[1].map(function (t) {
-        return '<div class="card kpi"><div class="n">' + esc(t[1] === undefined ? '–' : t[1]) + '</div><div class="l">' + esc(t[0]) + '</div></div>';
+        return '<div class="card kpi"' + (t[2] ? ' title="' + esc(t[2]) + '"' : '') + '><div class="n">' + esc(t[1] === undefined ? '–' : t[1]) + '</div><div class="l">' + esc(t[0]) + '</div></div>';
       }).join('') + '</div></section>';
     }).join('');
     $('app').innerHTML = h + '<div id="anaBox"></div>';
@@ -845,7 +975,7 @@ details.dsec > .in { padding: 0 12px 12px; }
   }
   var COLS = [
     ['found', 'Found', 'Not emailed yet'], ['ready', 'Ready to send', 'Approve the first email in Today'], ['emailing', 'Emailing', 'Emails going out on their own'],
-    ['replied', 'Replied', 'Answer them'], ['meeting', 'Meeting', 'A call is booked'], ['partner', 'Partner', 'Signed up with us']];
+    ['replied', 'Replied', 'Answer them'], ['meeting', 'Meeting', 'A call is booked'], ['partner', 'Partner', 'Won through Outbound, or already a partner and found again']];
   async function renderBoard() {
     var rq = isMgr() && S.boardRep ? S.boardRep : '';
     var pq = function (stt, extra) { return soft(call('GET', '/prospects?status=' + stt + '&limit=60' + (rq ? '&rep=' + rq : '') + (extra || ''))); };
@@ -853,7 +983,7 @@ details.dsec > .in { padding: 0 12px 12px; }
     var r = await Promise.all([pq('qualified'), pq('discovered', '&sort=recent'), soft(call('GET', '/queue' + (rq ? '?rep=' + rq : ''))), fq(''), fq('REPLIED'), pq('meeting'), pq('partner'),
       S.boardDone ? fq('COMPLETED,STOPPED,BOUNCED,UNSUBSCRIBED') : Promise.resolve({}), pq('replied')]);
     var stillReplied = {}; (r[8].prospects || []).forEach(function (p) { stillReplied[p.id] = 1; });
-    var B = { ready: (r[2].cards || []), emailing: r[3].followups || [], replied: (r[4].followups || []).filter(function (x) { return stillReplied[x.prospect_id]; }), meeting: r[5].prospects || [], partner: r[6].prospects || [], done: r[7].followups || [] };
+    var B = { ready: (r[2].cards || []), emailing: r[3].followups || [], replied: (r[4].followups || []).filter(function (x) { return stillReplied[x.prospect_id]; }), meeting: r[5].prospects || [], partner: r[6].prospects || [], done: (r[7].followups || []).slice().sort(function (a, b) { return (b.opens || 0) - (a.opens || 0); }) };
     B.more = { meeting: !!r[5].has_more, partner: !!r[6].has_more };
     var taken = {};
     ['ready', 'emailing', 'replied'].forEach(function (c) { B[c].forEach(function (x) { taken[x.prospect ? x.prospect.id : x.prospect_id] = 1; }); });
@@ -869,19 +999,24 @@ details.dsec > .in { padding: 0 12px 12px; }
     return all ? '<div class="dots" title="' + esc(x.step) + '">' + h + '</div>' : '';
   }
   function soonDay(iso) { if (!iso) return ''; var d = new Date(iso); if (isNaN(d)) return ''; var days = (d - Date.now()) / 86400000; return days < 6 && days > -1 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); }
+  // F10: a date in the past is never "next": it is due, waiting for their business hours (or held up)
+  function nextLabel(iso) { var d = new Date(iso); if (isNaN(d)) return ''; return d.getTime() < Date.now() - 3600000 ? 'due since ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'next ' + soonDay(iso); }
   function kcHtml(col, x, team) {
     var rep = function (n) { return team && n ? ' · ' + esc(n) : ''; };
     if (col === 'ready') {
       var p = x.prospect;
-      return '<div class="kc" tabindex="0" role="button" data-goq="' + esc(p.id) + '"' + (x._need ? ' data-need="1"' : '') + '><span class="t">' + esc(p.company_name) + '</span><div class="m"><span>' + esc(p.city || '') + rep(p.rep_name) + '</span>' + scoreHtml(p) + '</div>' +
-        (x.contacts.some(function (c) { return c.needs_manager; }) ? '<div>' + st('warn', 'Needs a manager') + '</div>' : '') + '</div>';
+      return '<div class="kc" tabindex="0" role="button" data-goq="' + esc(p.id) + '"' + (x._need ? ' data-need="1"' : '') + '><span class="t">' + esc(nameOf(p)) + '</span><div class="m"><span>' + esc(p.city || '') + rep(p.rep_name) + '</span>' + scoreHtml(p) + '</div>' +
+        (x.contacts.some(function (c) { return c.needs_manager; }) ? '<div>' + st('warn', 'Needs a manager') + '</div>' : '') + (suspectName(p) ? '<div>' + st('warn', 'Name looks like a page title') + '</div>' : '') + '</div>';
     }
     if (col === 'emailing' || col === 'replied' || col === 'done') {
-      var pill = col === 'replied' ? st(goodReply(x.reply_class) ? 'ok' : '', replyLabel(x.reply_class)) : x.state === 'PAUSED' ? st('bad', 'Paused') : col === 'done' ? st('', STATE_LABEL[x.state] || x.state) : x.opens ? st('info', 'Opened' + (x.opens > 1 ? ' ×' + x.opens : '')) : '';
+      var opened = x.opens ? st('info', 'Opened' + (x.opens > 1 ? ' ×' + x.opens : '')) : '';
+      // Catherine 2026-12-03: finished sequences (last month's) keep their opens so reps can call the companies that opened most
+      var pill = col === 'replied' ? st(goodReply(x.reply_class) ? 'ok' : '', replyLabel(x.reply_class)) : x.state === 'PAUSED' ? st('bad', 'Paused') : col === 'done' ? st('', STATE_LABEL[x.state] || x.state) + (opened ? ' ' + opened : '') : opened;
       return '<div class="kc" tabindex="0" role="button" data-p="' + esc(x.prospect_id) + '" data-dt="emails"><span class="t">' + esc(x.company) + '</span><div class="m"><span>' + esc(x.city || '') + rep(x.rep_name) + '</span>' +
-        (col === 'emailing' && x.state !== 'PAUSED' && x.next_due_at ? '<span>next ' + esc(soonDay(x.next_due_at)) + '</span>' : '') + '</div>' + (col === 'emailing' ? stepDots(x) : '') + (pill ? '<div>' + pill + '</div>' : '') + '</div>';
+        (col === 'emailing' && x.state !== 'PAUSED' && x.next_due_at ? '<span>' + esc(nextLabel(x.next_due_at)) + '</span>' : '') + '</div>' + (col === 'emailing' ? stepDots(x) : '') + (pill ? '<div>' + pill + '</div>' : '') + '</div>';
     }
-    return '<div class="kc" tabindex="0" role="button" data-p="' + esc(x.id) + '"><span class="t">' + esc(x.company_name) + '</span><div class="m"><span>' + esc(x.city || '') + rep(x.rep_name) + '</span>' + scoreHtml(x) + '</div>' +
+    return '<div class="kc" tabindex="0" role="button" data-p="' + esc(x.id) + '"><span class="t">' + esc(nameOf(x)) + '</span><div class="m"><span>' + esc(x.city || '') + rep(x.rep_name) + '</span>' + scoreHtml(x) + '</div>' +
+      (suspectName(x) ? '<div>' + st('warn', 'Name looks like a page title') + '</div>' : '') +
       (col === 'found' && x.next_action ? '<div class="small muted">' + esc(x.next_action) + '</div>' : '') + '</div>';
   }
   var PHONE = window.matchMedia('(max-width: 700px)');
@@ -973,11 +1108,26 @@ details.dsec > .in { padding: 0 12px 12px; }
     var rows = r.prospects || [];
     h += '<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Company</th><th>City</th><th>Score</th><th>Rep</th><th class="hide-sm">Status</th><th class="hide-sm">Last activity</th><th>Next action</th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (p) {
-        return '<tr class="click" tabindex="0" data-p="' + esc(p.id) + '"><td><b>' + esc(p.company_name) + '</b><div class="muted small">' + esc(p.normalized_domain || '') + '</div></td><td>' + esc(p.city || '') + '</td><td>' + scoreHtml(p) + '</td><td>' + esc(p.rep_name || '–') + '</td>' +
-          '<td class="hide-sm">' + st('', LIFE[p.lifecycle_status] || p.lifecycle_status) + (p.outreach_state ? ' ' + st(STATE_CLS[p.outreach_state], STATE_LABEL[p.outreach_state]) : '') + '</td><td class="hide-sm small">' + esc(day(p.last_activity_at || p.discovered_at)) + '</td><td class="small">' + (p.next_action === 'To approve' || p.next_action === 'Approve first email' ? '<button type="button" class="btn btn-ghost" data-goq="' + esc(p.id) + '">Approve in Today →</button>' : esc(p.next_action)) + '</td></tr>';
+        var rs = rowStage(p), nx = rowNext(p);
+        return '<tr class="click" tabindex="0" data-p="' + esc(p.id) + '"><td><b>' + esc(nameOf(p)) + '</b><div class="muted small">' + esc(suspectName(p) ? 'Name looks like a page title' : p.normalized_domain || '') + '</div></td><td>' + esc(p.city || '') + '</td><td>' + scoreHtml(p) + '</td><td>' + esc(p.rep_name || '–') + '</td>' +
+          '<td class="hide-sm">' + st(rs[0], rs[1]) + '</td><td class="hide-sm small">' + esc(day(p.last_activity_at || p.discovered_at)) + '</td><td class="small">' + (nx === 'approve' ? '<button type="button" class="btn btn-ghost" data-goq="' + esc(p.id) + '">Approve in Today →</button>' : esc(nx)) + '</td></tr>';
       }).join('') : '<tr><td colspan="7" class="empty">No companies match.</td></tr>') + '</tbody></table></div>';
     h += '<div class="actions">' + (S.offset ? '<button type="button" class="btn btn-ghost" data-page="-1">← Previous</button>' : '') + (r.has_more ? '<button type="button" class="btn btn-ghost" data-page="1">Next →</button>' : '') + '</div>';
     $('app').innerHTML = h;
+  }
+
+  // F9: one stage per row, and a next action that agrees with it (a finished sequence never says "approve")
+  var CLOSED = ['partner', 'meeting', 'not_interested', 'disqualified'];
+  var NEXT = { ACTIVE: 'Nothing: emails go out on their own', READY_TO_SEND: 'Nothing: sending soon', PAUSED: 'Paused: open to check', REPLIED: 'Answer their reply',
+    COMPLETED: 'All emails sent: mark the outcome', STOPPED: 'Stopped', BOUNCED: 'Email bounced: find another contact', UNSUBSCRIBED: 'Opted out: nothing more is sent' };
+  function rowStage(p) {
+    if (CLOSED.indexOf(p.lifecycle_status) >= 0 || !p.outreach_state) return [p.lifecycle_status === 'partner' || p.lifecycle_status === 'meeting' ? 'ok' : '', LIFE[p.lifecycle_status] || p.lifecycle_status];
+    return [STATE_CLS[p.outreach_state], STATE_LABEL[p.outreach_state] || p.outreach_state];
+  }
+  function rowNext(p) {
+    if (CLOSED.indexOf(p.lifecycle_status) < 0 && NEXT[p.outreach_state]) return NEXT[p.outreach_state];
+    var approve = p.next_action === 'To approve' || p.next_action === 'Approve first email';
+    return approve && (!p.outreach_state || p.outreach_state === 'PENDING_APPROVAL' || p.outreach_state === 'DRAFT') ? 'approve' : approve ? '' : p.next_action;
   }
 
   function addProspectForm() {
@@ -1028,7 +1178,8 @@ details.dsec > .in { padding: 0 12px 12px; }
   }
   function nextStep(D) {
     var e = D.steps.filter(function (s) { return s.status === 'scheduled'; }).sort(function (a, b) { return a.due_at.localeCompare(b.due_at); })[0];
-    return e ? when(e.due_at) : '';
+    if (!e) return '';
+    return new Date(e.due_at).getTime() < Date.now() - 3600000 ? 'is due (since ' + when(e.due_at) + ') and goes in their next business hours' : 'is ' + when(e.due_at);
   }
   // "Your move": the one thing to do next, in words, with the buttons for it
   function moveHtml(D) {
@@ -1108,8 +1259,9 @@ details.dsec > .in { padding: 0 12px 12px; }
   }
   function drawProspect() {
     var D = S.drawer, p = D.prospect, sg = stageOf(D);
-    var h = '<div class="hd"><div style="min-width:0"><h2>' + esc(p.company_name) + '</h2><div class="muted small">' + esc([p.city, p.province].filter(Boolean).join(', ')) + (p.website_url ? ' · ' + link(p.website_url, p.normalized_domain || p.website_url) : '') + '</div></div><span class="sp"></span>' +
+    var h = '<div class="hd"><div style="min-width:0"><h2>' + esc(nameOf(p)) + '</h2><div class="muted small">' + esc([p.city, p.province].filter(Boolean).join(', ')) + (p.website_url ? ' · ' + link(p.website_url, p.normalized_domain || p.website_url) : '') + '</div></div><span class="sp"></span>' +
       st(sg[0], sg[1]) + ' <button type="button" class="btn btn-ghost" data-close>Close</button></div>';
+    if (suspectName(p) && (D.can_act || isMgr())) h += renameHtml(p) + '<div style="height:12px"></div>';
     if (p.existing_partner_id) h += '<div class="banner">Existing partner' + (D.partner ? ': <b>' + esc(D.partner.name) + '</b>' : '') + '. Their account manager owns the relationship; Outbound does not contact them.</div>';
     if (p.dedup_status === 'review') h += '<div class="banner red">Possible duplicate of <b>' + esc((p.dedup_match || {}).label) + '</b> (' + esc((p.dedup_match || {}).type) + '). ' + (isMgr() ? '<button type="button" class="btn btn-ghost" data-dedup="distinct">Different company</button> <button type="button" class="btn btn-ghost" data-dedup="duplicate">Same company: drop this one</button>' : 'A sales manager decides.') + '</div>';
     h += moveHtml(D);
@@ -1118,6 +1270,7 @@ details.dsec > .in { padding: 0 12px 12px; }
       ['compliance', 'Permission to email (CASL)', dCompliance], ['activity', 'Notes and full history', dActivity]];
     h += secs.map(function (s) { return '<details class="dsec" data-sec="' + s[0] + '"' + (S.dopen[s[0]] ? ' open' : '') + '><summary>' + esc(s[1]) + '</summary><div class="in">' + s[2](D) + '</div></details>'; }).join('');
     openDrawerHtml(h, true);
+    fillPreviews($('drawer'));
   }
 
   function dOverview(D) {
@@ -1179,7 +1332,7 @@ details.dsec > .in { padding: 0 12px 12px; }
         (comp.reviewed_by ? '<div class="small muted">Reviewed by ' + esc(comp.reviewed_by) + ' · ' + esc(when(comp.reviewed_at)) + '</div>' : comp.suggested_by ? '<div class="small muted">Suggested by ' + esc(comp.suggested_by === 'ai' ? 'research (AI)' : comp.suggested_by) + '</div>' : '') +
         (ch.statement ? '<div class="banner red" style="margin-top:8px">The site says: “' + esc(ch.statement) + '”</div>' : '');
       if (isMgr() && c.email) {
-        h += '<div class="form" style="margin-top:8px" data-comp="' + esc(c.id) + '">' +
+        h += '<div class="form" style="margin-top:8px" data-comp="' + esc(c.id) + '" data-email="' + esc(c.email) + '">' +
           '<label>Lawful basis<select class="sel" data-cf="basis">' + BASES.map(function (b) { return '<option value="' + b[0] + '"' + (comp.lawful_basis === b[0] ? ' selected' : '') + '>' + esc(b[1]) + '</option>'; }).join('') + '</select></label>' +
           '<label>Evidence URL<input class="inp" data-cf="url" value="' + esc(comp.evidence_url || c.source_url || '') + '"></label>' +
           '<label style="grid-column:1/-1">Evidence<textarea class="inp" data-cf="evidence">' + esc(comp.basis_evidence || '') + '</textarea></label>' +
@@ -1190,7 +1343,8 @@ details.dsec > .in { padding: 0 12px 12px; }
           '<label>Referrer\'s full name (referral only: shown in the email, first email only, no follow-ups)<input class="inp" data-cf="referrer" value="' + esc(ch.referrer_name || '') + '"></label>' +
           '<label>Relationship kind (existing business relationship only)<select class="sel" data-cf="ebrkind"><option value="">Pick…</option><option value="purchase"' + (ch.ebr_kind === 'purchase' ? ' selected' : '') + '>Purchase or contract (2 years)</option><option value="inquiry"' + (ch.ebr_kind === 'inquiry' ? ' selected' : '') + '>Inquiry or application (6 months)</option></select></label>' +
           '<label>Date of the last purchase, contract or inquiry<input class="inp" type="date" data-cf="ebrdate" value="' + esc(ch.ebr_date || '') + '"></label>' +
-          '</div><div class="actions"><button type="button" class="btn btn-ok" data-compact="approve" data-cid="' + esc(c.id) + '">Approve basis</button><button type="button" class="btn btn-ghost" data-compact="reject" data-cid="' + esc(c.id) + '">Reject: do not contact</button></div>';
+          '</div><div class="actions"><button type="button" class="btn btn-ok" data-compact="approve" data-cid="' + esc(c.id) + '">Approve basis</button><button type="button" class="btn btn-ghost" data-compact="reject" data-cid="' + esc(c.id) + '">Reject: do not contact</button>' +
+          '<span class="small muted">Rejecting is permanent: this address is never emailed and its emails stop.</span></div>';
       }
       h += '</div>';
     });
@@ -1212,13 +1366,18 @@ details.dsec > .in { padding: 0 12px 12px; }
         var facts = (e.draft_meta && e.draft_meta.facts) || [];
         h += '<div class="sec"><label class="fl">Subject<input class="inp" data-ef="subject" value="' + esc(e.draft_subject || '') + '"' + (D.can_act ? '' : ' disabled') + '></label>' +
           '<label class="fl" style="margin-top:8px">Message (the greeting “Hi ' + esc((c.full_name || '').split(' ')[0] || 'there') + ',”, your signature, our address and the unsubscribe link are added automatically)<textarea class="inp" data-ef="body" rows="9"' + (D.can_act ? '' : ' disabled') + '>' + esc(e.draft_body || '') + '</textarea></label>' +
-          (facts.length ? '<div class="facts">Personalised with: ' + facts.map(function (f) { return esc(f.fact) + ' (' + link(f.source_url, 'source') + ')'; }).join('; ') + '. Check these are right.</div>' : '') +
+          (facts.length ? '<div class="facts">Personalised with: ' + facts.map(function (f) { return esc(f.fact) + ' (' + link(f.source_url, 'source') + ')'; }).join('; ') + '. Check these are right.</div>' : '') + prevHtml(e.id) +
           (D.can_act ? '<div class="actions"><button type="button" class="btn btn-primary" data-eact="approve">Approve &amp; send</button><button type="button" class="btn btn-ghost" data-eact="save">Save draft</button><button type="button" class="btn btn-ghost" data-eact="redraft">Write a new draft</button><button type="button" class="btn btn-ghost" data-eact="stop">Discard</button></div>' +
             '<p class="small muted">After this email, follow-ups go automatically on days ' + esc(((S.campaignDays || [4, 9, 16])).join(', ')) + ' (weekdays 9–5 their time) until they reply or opt out.</p>' : '') + '</div>';
       }
       if (steps.length) h += '<table class="tbl" style="margin-top:8px"><thead><tr><th>Step</th><th>Status</th><th>When</th><th class="hide-sm">Note</th></tr></thead><tbody>' + steps.map(function (s) {
         var cls = { sent: 'ok', scheduled: 'info', cancelled: '', unknown: 'bad', failed: 'bad', claimed: 'info', blocked: 'warn' }[s.status];
-        return '<tr><td>' + (s.step_number === 0 ? 'First email' : 'Day ' + esc(s.delay_days)) + '</td><td>' + st(cls, s.status) + '</td><td>' + esc(when(s.sent_at || s.due_at)) + '</td><td class="hide-sm small muted">' + esc(s.last_error || '') + '</td></tr>';
+        var lab = { sent: 'Sent', scheduled: 'Planned', cancelled: 'Cancelled', unknown: 'Not sure it went: check Sent', failed: 'Failed', claimed: 'Sending', blocked: 'Held up' }[s.status] || s.status;
+        // F10: a planned step of a paused sequence is on hold; one whose date has passed is due, not "planned" for the past
+        if (s.status === 'scheduled' && e.state === 'PAUSED') { cls = 'warn'; lab = 'On hold while paused'; }
+        else if (s.status === 'scheduled' && new Date(s.due_at).getTime() < Date.now() - 3600000) { cls = 'warn'; lab = 'Due: their next business hours'; }
+        else if (s.status === 'scheduled' && ['ACTIVE', 'READY_TO_SEND'].indexOf(e.state) < 0) { cls = ''; lab = 'Will not go (' + (STATE_LABEL[e.state] || e.state).toLowerCase() + ')'; }
+        return '<tr><td>' + (s.step_number === 0 ? 'First email' : 'Day ' + esc(s.delay_days)) + '</td><td>' + st(cls, lab) + '</td><td>' + esc(when(s.sent_at || s.due_at)) + '</td><td class="hide-sm small muted">' + esc(s.last_error || '') + '</td></tr>';
       }).join('') + '</tbody></table>';
       if (D.can_act && ['ACTIVE', 'READY_TO_SEND', 'PAUSED'].indexOf(e.state) >= 0) {
         var unknown = steps.some(function (s) { return s.status === 'unknown'; });
@@ -1275,10 +1434,13 @@ details.dsec > .in { padding: 0 12px 12px; }
     }
   }
 
+  // Press once to arm, again to do it. A double-click arrives as two clicks a few ms apart, so the second press only counts
+  // 600 ms or more after the first (2026-12-03 critique F1: a double-click on Approve & send went straight through).
   function confirmTwice(b, label) {
     if (!b) return true;
-    if (b.getAttribute('data-armed') === '1') return true;
-    var old = b.textContent; b.setAttribute('data-armed', '1'); b.textContent = label;
+    var at = Number(b.getAttribute('data-armed') || 0);
+    if (at) return Date.now() - at >= 600;
+    var old = b.textContent; b.setAttribute('data-armed', String(Date.now())); b.textContent = label; say(label);
     setTimeout(function () { if (b.isConnected) { b.removeAttribute('data-armed'); b.textContent = old; } }, 5000);
     return false;
   }
@@ -1320,13 +1482,15 @@ details.dsec > .in { padding: 0 12px 12px; }
   // ---------------- analytics ----------------
   function renderAnalytics(a) {
     var max = Math.max.apply(null, a.funnel.map(function (f) { return f.n; }).concat([1]));
+    var STAGE = { Discovered: 'Found', Qualified: 'Good fit (score 60+)', 'Approved for outreach': 'First email approved', Contacted: 'Emailed', Replied: 'Replied', 'Meeting scheduled': 'Meeting booked', 'Partner activated': 'Partner won', 'Client referred': 'Sent us a student', 'Booking confirmed': 'Booking confirmed' };
     var h = '<div class="h2">From found to partner</div><div class="card pad"><table class="tbl funnel"><tbody>' + a.funnel.map(function (f) {
-      return '<tr><td>' + esc(f.stage) + '</td><td><div class="bar" style="width:' + Math.max(1, f.n / max * 100) + '%"><span>' + esc(f.n) + '</span></div></td></tr>';
-    }).join('') + '</tbody></table><p class="small muted">Bookings and revenue count each partner booking once, only for partners converted through Outbound and only after the conversion date. Credit stays with the rep at conversion.</p></div>';
+      return '<tr><td>' + esc(STAGE[f.stage] || f.stage) + '</td><td><div class="bar" style="width:' + Math.max(1, f.n / max * 100) + '%"><span>' + esc(f.n) + '</span></div></td></tr>';
+    }).join('') + '</tbody></table><p class="small muted">Each row counts the companies that ever reached that step, all time. It is not a strict funnel: a company added by hand or scored under 60 can still be approved and emailed, and a meeting can be booked without a reply in Outbound, so a later row can be bigger than an earlier one. ' +
+      'Bookings and revenue count each partner booking once, only for partners won through Outbound and only after that date. Credit stays with the rep at conversion.</p></div>';
     h += '<div class="h2">By sales rep</div><div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Rep</th><th>Prospects</th><th>Emails sent</th><th>Contacted</th><th>Replies</th><th>Positive</th><th>Partners</th><th>Bookings</th><th>Revenue</th></tr></thead><tbody>' +
       (a.reps.length ? a.reps.map(function (r) { return '<tr><td><b>' + esc(r.name) + '</b></td><td>' + r.prospects + '</td><td>' + r.emails_sent + '</td><td>' + r.contacted + '</td><td>' + r.replies + '</td><td>' + r.positive + '</td><td>' + r.partners + '</td><td>' + r.bookings + '</td><td>' + money(r.revenue_cents) + '</td></tr>'; }).join('') : '<tr><td colspan="9" class="empty">No reps.</td></tr>') + '</tbody></table></div>';
     h += '<div class="h2">By campaign</div><div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Campaign</th><th>Companies</th><th>Contacted</th><th>Replies</th><th>Reply rate</th><th>Bounced</th><th>Unsubscribed</th></tr></thead><tbody>' +
-      (a.campaigns.length ? a.campaigns.map(function (c) { return '<tr><td class="small">' + esc(c.campaign_id.slice(0, 8)) + '</td><td>' + c.enrolled + '</td><td>' + c.contacted + '</td><td>' + c.replies + '</td><td>' + c.reply_rate + '%</td><td>' + c.bounced + '</td><td>' + c.unsubscribed + '</td></tr>'; }).join('') : '<tr><td colspan="7" class="empty">No sequences yet.</td></tr>') + '</tbody></table></div>';
+      (a.campaigns.length ? a.campaigns.map(function (c) { return '<tr><td class="small">' + esc((S.campNames || {})[c.campaign_id] || 'Campaign ' + c.campaign_id.slice(0, 8)) + '</td><td>' + c.enrolled + '</td><td>' + c.contacted + '</td><td>' + c.replies + '</td><td>' + c.reply_rate + '%</td><td>' + c.bounced + '</td><td>' + c.unsubscribed + '</td></tr>'; }).join('') : '<tr><td colspan="7" class="empty">No sequences yet.</td></tr>') + '</tbody></table></div>';
     $('anaBox').innerHTML = h;
   }
 
@@ -1381,10 +1545,14 @@ details.dsec > .in { padding: 0 12px 12px; }
       '<label>Name in emails<input class="inp" data-rf="name" value="' + esc(rep.name || '') + '"' + dis + '></label><label>Preferred cities (comma)<input class="inp" data-rf="cities" value="' + esc((rep.cities || []).join(', ')) + '"' + dis + '></label>' +
       '<label class="chk"><input type="checkbox" data-rf="active"' + (rep.active !== false ? ' checked' : '') + dis + '> Active</label></div>';
   }
+  // F4: Japan and Korea too, and a city's own zone is always kept (an unlisted zone used to fall back to Vancouver on save)
+  function tzList(cur) { var z = ['America/Vancouver', 'America/Edmonton', 'America/Winnipeg', 'America/Toronto', 'America/Halifax', 'America/St_Johns', 'Asia/Tokyo', 'Asia/Seoul']; return cur && z.indexOf(cur) < 0 ? z.concat([cur]) : z; }
   function cityRow(c) {
-    var ro = isMgr() ? '' : ' disabled';
-    return '<tr data-city><td><input type="checkbox" data-cy="on"' + (c.enabled ? ' checked' : '') + ro + '></td><td><input class="inp" data-cy="name" value="' + esc(c.name) + '"' + ro + '></td><td><input class="inp" data-cy="prov" value="' + esc(c.province) + '"' + ro + ' style="width:70px"></td>' +
-      '<td><select class="sel" data-cy="tz"' + ro + '>' + ['America/Vancouver', 'America/Edmonton', 'America/Winnipeg', 'America/Toronto', 'America/Halifax', 'America/St_Johns'].map(function (z) { return '<option' + (z === c.tz ? ' selected' : '') + '>' + z + '</option>'; }).join('') + '</select></td></tr>';
+    var ro = isMgr() ? '' : ' disabled', k = String(c.country || '').toUpperCase();
+    // a Japanese/Korean city saved with a Canadian zone (the old form had no Asian zones): show and save its real zone
+    if (ZONE[k] && String(c.tz || '').indexOf('Asia/') !== 0) c = Object.assign({}, c, { tz: ZONE[k] });
+    return '<tr data-city' + (c.country ? ' data-country="' + esc(c.country) + '"' : '') + '><td><input type="checkbox" data-cy="on"' + (c.enabled ? ' checked' : '') + ro + '></td><td><input class="inp" data-cy="name" value="' + esc(c.name) + '"' + ro + '></td><td><input class="inp" data-cy="prov" value="' + esc(c.province) + '"' + ro + ' style="width:70px"></td>' +
+      '<td><select class="sel" data-cy="tz"' + ro + '>' + tzList(c.tz).map(function (z) { return '<option' + (z === c.tz ? ' selected' : '') + '>' + esc(z) + '</option>'; }).join('') + '</select></td></tr>';
   }
   async function saveSettings(extra) {
     var adm = S.me.role === 'admin';
@@ -1392,7 +1560,11 @@ details.dsec > .in { padding: 0 12px 12px; }
       test_recipients: $('sTest').value.split(/[\s,]+/).filter(Boolean), sender_address: $('sAddr').value,
       daily_discovery: $('sDaily').checked, auto_research: $('sAuto').checked, max_results_per_query: Number($('sMax').value),
       daily_request_budget: Number($('sDay').value), monthly_request_budget: Number($('sMon').value),
-      cities: [].slice.call(document.querySelectorAll('[data-city]')).map(function (r) { return { name: r.querySelector('[data-cy="name"]').value, province: r.querySelector('[data-cy="prov"]').value, tz: r.querySelector('[data-cy="tz"]').value, enabled: r.querySelector('[data-cy="on"]').checked }; }).filter(function (c) { return c.name.trim(); }),
+      cities: [].slice.call(document.querySelectorAll('[data-city]')).map(function (r) {
+        var c = { name: r.querySelector('[data-cy="name"]').value, province: r.querySelector('[data-cy="prov"]').value, tz: r.querySelector('[data-cy="tz"]').value, enabled: r.querySelector('[data-cy="on"]').checked };
+        if (r.getAttribute('data-country')) c.country = r.getAttribute('data-country');   // the Japan/Korea marker is not editable here: keep it
+        return c;
+      }).filter(function (c) { return c.name.trim(); }),
     };
     if (adm) {
       body.reps = [].slice.call(document.querySelectorAll('[data-rep]')).map(function (r) { return { member_id: r.querySelector('[data-rf="id"]').value, name: r.querySelector('[data-rf="name"]').value, cities: r.querySelector('[data-rf="cities"]').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean), active: r.querySelector('[data-rf="active"]').checked }; }).filter(function (x) { return x.member_id; });
@@ -1443,6 +1615,7 @@ details.dsec > .in { padding: 0 12px 12px; }
     if (b.hasAttribute('data-bmore')) { S.bOpen[b.getAttribute('data-bmore')] = 1; return drawBoard(); }
     if (b.hasAttribute('data-blist')) { S.cview = 'list'; S.offset = 0; S.filters.status = b.getAttribute('data-blist'); if (S.boardRep) S.filters.rep = S.boardRep; return render(); }
     if (b.hasAttribute('data-erep')) { S.erep = b.getAttribute('data-erep'); return render(); }
+    if (b.hasAttribute('data-renamego')) return renameCompany(b);
     if (b.hasAttribute('data-qall')) return qBulk(b);
     if (b.hasAttribute('data-qstop')) { S.qStop = true; b.disabled = true; b.textContent = 'Stopping after this one…'; return; }
     if (b.closest('[data-qp]') && !b.closest('#drawer')) return qAction(b);
@@ -1501,9 +1674,10 @@ details.dsec > .in { padding: 0 12px 12px; }
     }
     if (b.id === 'ncSave') return act(function () { return call('POST', '/prospects/' + P.id + '/contacts', { full_name: $('ncName').value, job_title: $('ncTitle').value, email: $('ncEmail').value, phone: $('ncPhone').value, source_url: $('ncSrc').value }); }, 'Contact added: review compliance next');
     if (b.hasAttribute('data-enroll')) return act(async function () { await call('POST', '/enrollments', { prospect_id: P.id, contact_id: b.getAttribute('data-enroll') }); S.dopen.emails = true; }, 'First email drafted: review it');
-    if (b.hasAttribute('data-suppress')) { if (!confirmTwice(b, 'Press again: never email them')) return; return act(function () { return call('POST', '/contacts/' + b.getAttribute('data-suppress') + '/suppress'); }, 'Added to the suppression list'); }
+    if (b.hasAttribute('data-suppress')) { if (!confirmTwice(b, 'Press again: never email them (permanent)')) return; return act(function () { return call('POST', '/contacts/' + b.getAttribute('data-suppress') + '/suppress'); }, 'Added to the suppression list'); }
     if (b.hasAttribute('data-compact')) {
       var cid = b.getAttribute('data-cid'), f = document.querySelector('[data-comp="' + cid + '"]'), g = function (k) { return f.querySelector('[data-cf="' + k + '"]'); };
+      if (b.getAttribute('data-compact') === 'reject' && !confirmTwice(b, 'Press again: never email ' + (f.getAttribute('data-email') || 'them') + ' (permanent)')) return;
       return act(function () {
         return call('POST', '/contacts/' + cid + '/compliance', { decision: b.getAttribute('data-compact'), lawful_basis: g('basis').value, basis_evidence: g('evidence').value, evidence_url: g('url').value, consent_record_id: g('consent').value, referrer_name: g('referrer').value, ebr_kind: g('ebrkind').value, ebr_date: g('ebrdate').value,
           checks: { published_on_own_site: g('own').checked, role_relevant: g('role').checked, no_unsolicited_statement: g('nus').checked } });
@@ -1524,7 +1698,13 @@ details.dsec > .in { padding: 0 12px 12px; }
     var f = t.getAttribute && t.getAttribute('data-f');
     if (f && S.tab === 'companies' && S.cview === 'list' && !t.closest('#drawer')) { S.filters[f] = t.value; S.offset = 0; render(); }
   });
+  // keep the email preview in step with the subject and message being edited
+  document.addEventListener('input', function (ev) {
+    var t = ev.target; if (!t.matches || !t.matches('[data-qsubj], [data-qbody], [data-ef="subject"], [data-ef="body"]')) return;
+    var box = t.closest('[data-qp], [data-enr]'), d = box && box.querySelector('.prev[data-prev]'); if (d) drawPreview(d);
+  });
   document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && ev.target.matches && ev.target.matches('[data-rename]')) { var rb = ev.target.parentNode.querySelector('[data-renamego]'); if (rb) rb.click(); return; }
     if (ev.key === 'Escape' && !$('drawer').hidden) closeDrawer();
     if (ev.key === 'Enter' && ev.target.matches && ev.target.matches('tr.click, .kc')) ev.target.click();
     if (ev.key === 'Enter' && ev.target.getAttribute && ev.target.getAttribute('data-f') === 'q') { S.filters.q = ev.target.value; S.offset = 0; render(); }
