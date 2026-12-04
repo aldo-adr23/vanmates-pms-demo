@@ -103,11 +103,17 @@
     const f = E.form, a = E.aud;
     if (!a) return { ready: false, line: "Counting who will get it…" };
     if (a.error) return { ready: false, line: a.error, err: true };
-    const n = Number(a.recipients) || 0, apps = Number(a.app_users) || 0, houses = (a.properties || []).length;
+    const n = Number(a.recipients) || 0, apps = Math.min(Number(a.app_users) || 0, n), houses = (a.properties || []).length;
     if (!n) return { ready: false, line: `Nobody to invite: no current tenants in ${f.onlySome ? "the ticked houses" : f.city}.`, err: true };
-    const how = [f.push ? `${apps} with the app get a push notification` : "", f.email ? `all ${n} get an email with a one-tap “I'm going” button` : ""].filter(Boolean).join(" and ");
-    return { ready: true, n, line: `<strong>${h(n)} current tenant${n === 1 ? "" : "s"}</strong> in ${h(houses)} house${houses === 1 ? "" : "s"}${how ? ": " + h(how) : ""}.`
-      + (f.push && !f.email && apps < n ? ` <span class="ev-warn">${h(n - apps)} without the app won't hear about it. Tick email to reach everyone.</span>` : "") };
+    // People actually told now: everyone by email, or only the app users by push.
+    const told = f.email ? n : f.push ? apps : 0;
+    if (!told) return { ready: false, err: true, line: `None of these ${n} tenants has the app, so a push reaches nobody. Tick email.` };
+    const pl = (k, one, many) => (k === 1 ? one : many);
+    const how = [f.push ? `${apps} ${pl(apps, "has", "have")} the app and ${pl(apps, "gets", "get")} a push notification` : "",
+      f.email ? `${pl(n, "they get", `all ${n} get`)} an email with a one-tap “I'm going” button` : ""].filter(Boolean).join("; ");
+    const picked = f.onlySome ? `<div class="ev-picked">Ticked: ${f.houses.map(h).join(", ")}</div>` : "";
+    return { ready: true, n: told, line: `<strong>${h(n)} current tenant${pl(n, "", "s")}</strong> in ${h(houses)} house${pl(houses, "", "s")}${how ? ": " + h(how) : ""}.`
+      + (f.push && !f.email && apps < n ? ` <span class="ev-warn">${h(n - apps)} without the app won't hear about it (they'll only see it if they open the app). Tick email to reach everyone.</span>` : "") + picked };
   }
   // What tenants will see: the app's event card + the push text (functions/_lib/app-notify-text.mjs event_invite).
   function previewHtml() {
@@ -171,7 +177,7 @@
   }
   function doneHtml() {
     const d = E.done; if (!d) return "";
-    return `<div class="ev-done" role="status"><div><strong>✓ “${h(d.title)}” is published.</strong> ${d.edited ? h(d.text) : `Sent to ${h(d.recipients)} tenant${d.recipients === 1 ? "" : "s"}: ${h(d.push)} app notification${d.push === 1 ? "" : "s"} · ${h(d.email)} email${d.email === 1 ? "" : "s"}. It's in the app under Community → Events.`}</div>
+    return `<div class="ev-done" role="status"><div><strong>✓ “${h(d.title)}” is published.</strong> ${d.edited ? h(d.text) : `Invited ${h(d.recipients)} tenant${d.recipients === 1 ? "" : "s"}: ${h(d.push)} push notification${d.push === 1 ? "" : "s"} to phones · ${h(d.email)} email${d.email === 1 ? "" : "s"}. It's in the app under Community → Events.`}</div>
       <button type="button" class="btn btn-ghost tn-mini" data-ev="done-x" aria-label="Dismiss">✕</button></div>`;
   }
 
@@ -256,7 +262,7 @@
       if (r.error) throw r.error;
       const d = r.data || {};
       if (f.editing) { const t = d.notified ? `Saved. The ${d.notified} going were told about the change.` : "Saved."; toast(t); E.done = { title: f.title.trim(), edited: true, text: t }; }
-      else { toast(`Invited ${d.recipients} tenants · ${d.push} push · ${d.email} emails`); E.done = { title: f.title.trim(), recipients: d.recipients, push: d.push, email: d.email }; dropDraft(); }
+      else { const apps = Math.min(Number(E.aud && E.aud.app_users) || 0, Number(d.recipients) || 0); toast(`Invited ${d.recipients} tenants · ${apps} push · ${d.email} emails`); E.done = { title: f.title.trim(), recipients: d.recipients, push: f.push ? apps : 0, email: d.email }; dropDraft(); }
       E.form = null; E.aud = null; E.audKey = ""; E.tab = "upcoming"; E.discardAsk = false; E.note = "";
       await load();
       window.scrollTo(0, 0);
@@ -334,6 +340,7 @@
 .ev-bad{border-color:#B3261E !important;box-shadow:0 0 0 1px #B3261E}
 .ev-houses.ev-bad{box-shadow:none}
 .ev-aud-err{background:#FDE7E5;color:#8C1D18}
+.ev-picked{margin-top:6px;font-size:12.5px;color:#4a4038}
 .ev-warn{display:block;margin-top:4px;color:#8C4A00}
 .ev-fix{font-weight:600}
 .ev-go{padding-top:6px}.ev-go .btn-primary{padding:10px 18px;font-size:14px}
