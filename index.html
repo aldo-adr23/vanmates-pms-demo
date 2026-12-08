@@ -2020,7 +2020,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-08-arskip1"></script>
+<script src="pms-supabase.js?v=2026-12-08-keys1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -28581,13 +28581,17 @@ const CKO_STEPS = {
     { name: 'inspection_at', label: 'Inspection date and time', type: 'datetime', required: true },
     { name: 'inspector_email', label: 'Inspector', type: 'team', required: true },
   ] },
+  // 2026-12-08 (Marcela): the cleaner counts the keys in the Limpio report and that count is the official
+  // one (checkout-keys-after-clean-2026-12-08.sql); staff may still record them here, or at Inspection done.
   moved_out: { from: 'Move-Out Scheduled', to: 'Inspection Pending', label: 'Resident moved out', who: 'owner', fields: [
-    { name: 'keys', label: 'Keys and fobs', type: 'select', required: true, options: CKO_KEYS_OPTIONS },
-    { name: 'count', label: 'How many were returned', type: 'number', required: true },
+    { name: 'keys', label: 'Keys and fobs (optional: the cleaner counts them)', type: 'select', required: false, options: CKO_KEYS_OPTIONS },
+    { name: 'count', label: 'How many were returned', type: 'number', required: false },
   ] },
   inspection_done: { from: 'Inspection Pending', to: 'Inspection Completed', label: 'Inspection done', who: 'owner', fields: [
     { name: 'result', label: 'Result', type: 'select', required: true, options: CKO_RESULT_OPTIONS },
     { name: 'notes', label: 'Notes (required unless Good)', type: 'textarea', required: false },
+    { name: 'keys', label: 'Keys and fobs found (optional: only if no cleaner counts them)', type: 'select', required: false, options: CKO_KEYS_OPTIONS },
+    { name: 'count', label: 'How many were returned', type: 'number', required: false },
   ] },
   to_charges: { from: 'Inspection Completed', to: 'Charges Review', label: 'Send to charges review', who: 'owner', fields: [] },
   // Phase 3a: approve and mark sent run from the drawer's Charges block
@@ -28705,6 +28709,9 @@ const CKO_ES = {
   'Clear dispute': 'Quitar disputa', 'Keys sorted': 'Llaves resueltas', 'Clear not responding': 'Quitar «no responde»', 'Date change seen': 'Cambio de fecha visto',
   'Add note': 'Agregar nota', 'Cancel checkout': 'Cancelar salida', 'Override status': 'Forzar estado', 'More ▾': 'Más ▾', 'Back': 'Atrás',
   'Inspection date and time': 'Fecha y hora de la inspección', 'Inspector': 'Inspector(a)', 'Keys and fobs': 'Llaves', 'How many were returned': '¿Cuántas devolvió?',
+  'Keys and fobs (optional: the cleaner counts them)': 'Llaves (opcional: las cuenta el equipo de limpieza)',
+  'Keys and fobs found (optional: only if no cleaner counts them)': 'Llaves encontradas (opcional: solo si nadie de limpieza las cuenta)',
+  'Cancelled in Limpio: no cleaning report will come. Book a new clean in Limpio, or record the inspection and keys yourself with "Inspection done".': 'Cancelada en Limpio: no llegará reporte de limpieza. Agenda una nueva limpieza en Limpio, o registra tú la inspección y las llaves con "Inspección hecha".',
   'Result': 'Resultado', 'Notes (required unless Good)': 'Notas (obligatorias salvo «Bien»)', 'All returned': 'Todas devueltas', 'Some returned': 'Algunas devueltas',
   'None returned': 'Ninguna devuelta', 'Good': 'Bien', 'Cleaning required': 'Requiere limpieza', 'Damage': 'Daño',
   'Assign this case': 'Asignar este caso', 'Owner': 'Responsable', 'Add a note': 'Agregar una nota', 'Note': 'Nota', 'Cancel this checkout': 'Cancelar esta salida',
@@ -29051,7 +29058,9 @@ function ckoFastPlan(c, me){
   if (i === -1 || CKO_FAST_STEPS[i] === 'to_charges') return null;
   const steps = CKO_FAST_STEPS.slice(i);
   // schedule is filled in by ckoAutoSchedule, never asked (2026-10-06).
-  const fields = [].concat(...steps.filter(k => k !== 'schedule').map(k => CKO_STEPS[k].fields));
+  // moved_out and inspection_done both offer keys + count: ask once.
+  const fields = [].concat(...steps.filter(k => k !== 'schedule').map(k => CKO_STEPS[k].fields))
+    .filter((fd, i, all) => all.findIndex(o => o.name === fd.name) === i);
   const out = (allowed, reason) => ({ steps, fields, allowed, reason, take });
   if ((c.flags || []).indexOf('short_notice_review_required') !== -1) return out(false, ckoCanDecideReview(m) ? CKO_ERROR_TEXT.review_pending : CKO_ERROR_TEXT.review_pending_other);
   return out(true, '');
@@ -29072,6 +29081,8 @@ function ckoFastPayloads(c, plan, v, ctx){
   for (const step of plan.steps) {
     const p = ckoStepPayload(step, step === 'schedule' ? Object.assign({}, v, ckoAutoSchedule(c, ctx.me, ctx.now)) : v, ctx);
     if (!p.ok) return p;
+    // The keys go once, with moved_out, when the plan has it (2026-12-08: both steps offer them).
+    if (step === 'inspection_done' && plan.steps.indexOf('moved_out') !== -1) { delete p.fields.keys; delete p.fields.count; }
     calls.push({ step, from, fields: p.fields });
     from = CKO_STEPS[step].to;
   }
@@ -29295,6 +29306,8 @@ function ckoStepPayload(step, v, ctx){
     }
   }
   if (step === 'inspection_done' && fields.result !== 'good' && !fields.notes) return { ok: false, error: ckoErrorText('missing:notes') };
+  // Keys are optional (the cleaner counts them), but a status needs its count and a count its status.
+  if ('keys' in fields !== 'count' in fields) return { ok: false, error: ckoErrorText('missing:' + ('keys' in fields ? 'count' : 'keys')) };
   return { ok: true, fields };
 }
 // max(0, deposit - cleaning - extra), each rounded to cents first as the DB does.
@@ -29476,6 +29489,12 @@ function ckoCleaning(c){
 function ckoPdfOk(pdf, caseId){
   const m = /^checkout-reports\/([^/]+)\/[A-Za-z0-9._-]{1,200}\.pdf$/.exec(String(pdf || ''));
   return !!m && !!caseId && m[1] === String(caseId) && pdf.indexOf('..') === -1;
+}
+// 2026-12-08 (Marcela): a clean cancelled in Limpio (by the office) on a case that is still open means no
+// cleaning report will come; say so and what to do. A cancelled checkout's clean (Closed) needs nothing.
+const CKO_CLEAN_CANCELLED_TEXT = 'Cancelled in Limpio: no cleaning report will come. Book a new clean in Limpio, or record the inspection and keys yourself with "Inspection done".';
+function ckoCleanCancelledOpen(c, cl){
+  return !!c && !!cl && cl.status === 'cancelled' && c.status !== 'Closed' && ['Deposit Processing', 'Deposit Sent'].indexOf(c.status) === -1;
 }
 // The Case block's one line about the clean.
 function ckoCleaningLine(cl){
@@ -31296,7 +31315,8 @@ async function openCheckout(id, banner, refocus, ok){
   const moveoutRows = `
     ${kv('Move-out date', esc(ckoFmtDate(c.moveOut)))}
     ${sch.inspection_at ? kv('Inspection booked', `${when(sch.inspection_at)} · ${esc(ckoName(sch.inspector_email))}`) : ''}
-    ${hs ? '' : kv('Move-out clean', `<span data-cko-cleaning="${esc(cln.status)}">${esc(ckoCleaningLine(cln))}</span>${cln.status === 'booked' && cln.bookedAt ? ` <span class="name-sub">since ${esc(day(cln.bookedAt))}</span>` : ''}`)}
+    ${hs ? '' : kv('Move-out clean', `<span data-cko-cleaning="${esc(cln.status)}">${esc(ckoCleaningLine(cln))}</span>${cln.status === 'booked' && cln.bookedAt ? ` <span class="name-sub">since ${esc(day(cln.bookedAt))}</span>` : ''}${ckoCleanCancelledOpen(c, cln) ? `<div class="name-sub" data-cko-clean-cancelled style="color:var(--danger,#b42318)">${esc(ckoT(CKO_CLEAN_CANCELLED_TEXT))}</div>` : ''}`)}
+    ${!mo.keys && mo.at ? kv('Moved out', `${esc(day(mo.at))} · ${esc(L('keys: counted by the cleaner', 'llaves: las cuenta el equipo de limpieza'))}`) : ''}
     ${mo.keys ? kv('Moved out', `${esc(day(mo.at))} · ${L('keys', 'llaves')} ${esc(ckoOptionLabel(CKO_KEYS_OPTIONS, mo.keys).toLowerCase())} (${esc(mo.count)})${mo.source === 'limpio' ? ' <span class="name-sub">· from the cleaning report</span>' : ''}`) : ''}
     ${ins.result ? kv('Inspection result', `${esc(ckoOptionLabel(CKO_RESULT_OPTIONS, ins.result))}${ins.source === 'limpio' ? ` <span class="name-sub">· by ${esc(ins.by || 'the cleaner')}, from the Limpio cleaning report</span>` : ''}${ins.notes && ins.source !== 'limpio' ? `<div class="name-sub">${esc(ins.notes)}</div>` : ''}`) : ''}
     ${cln.report && !hs ? h('Cleaning report') + ckoCleaningReportHtml(c, cln, kv) : ''}`;
@@ -31464,8 +31484,8 @@ function ckoStepDefaults(step, c){
 // return) and a Good inspection, to change as needed. The inspection booking is
 // not asked (ckoAutoSchedule).
 function ckoFastDefaults(c, me){
-  const k = (c.data || {}).keys || {};
-  return { keys: 'returned', count: k.count == null ? '' : k.count, result: 'good' };
+  // Keys left empty (2026-12-08): the cleaner's report counts them; staff fill them in only if nobody cleans.
+  return { result: 'good' };
 }
 const CKO_ACT_FORMS = {
   assign: { title: 'Assign this case', submit: 'Assign', fields: [{ name: 'email', label: 'Owner', type: 'team', required: true }] },
@@ -31676,9 +31696,8 @@ function ckoAct(act, lineId){
       }
       // Information Complete: "Resident moved out" runs schedule + moved_out (ckoNextStep).
       if (n.chain) {
-        const k = (c.data || {}).keys || {};
         return show({ title: `${ckoT(n.label)} → ${ckoT(CKO_STEPS.moved_out.to)}${n.take ? ckoL(' (you take the case)', ' (tomas el caso)') : ''}`, fields: n.fields, submit: n.label },
-          { keys: 'returned', count: k.count == null ? '' : k.count }, { act: 'next_chain', steps: n.chain, take: n.take });
+          {}, { act: 'next_chain', steps: n.chain, take: n.take });
       }
       return show({ title: `${ckoT(n.label)} → ${ckoT(s.to)}`, fields: n.fields, submit: n.label }, ckoStepDefaults(n.step, c), { act, step: n.step });
     }
