@@ -142,18 +142,24 @@
     possible: ['Check match', 'amber', 'A QuickBooks payment has the same amount but nothing ties it to this payer'],
     waiting: ['Waiting', '', 'Received in the last 3 days; bookkeepers usually enter it within 1–3 days'],
     marked: ['Marked as added', 'blue', 'A person marked it as entered in QuickBooks (or booked another way); Lu ties it to the QuickBooks payment # when it finds it'],
+    skipped: ['Skipped', '', 'Lu said entered twice, but a person checked it and it is fine (e.g. Lu\'s payment was cancelled and entered again by hand)'],
     recorded: ['In QuickBooks', 'green', 'Found in QuickBooks'],
     posted_by_lu: ['Posted by Lu', 'blue', 'Lu entered it in QuickBooks'],
   };
   const INCOMING_ORDER = Object.keys(INCOMING);
   // A person's mark (ar_incoming_marks) takes a payment off the "to check" list until Lu finds it in QuickBooks.
-  const MARK_LABEL = { added: 'Added in QuickBooks', other_way: 'Booked another way (e.g. inside a deposit)' };
+  const MARK_LABEL = { added: 'Added in QuickBooks', other_way: 'Booked another way (e.g. inside a deposit)', skipped: 'Skipped (not entered twice)' };
   const MARKABLE = ['missing', 'possible', 'waiting'];
+  // "Entered twice" Lu got wrong: a person skips it (portal only; Lu never sees a skip).
+  const SKIPPABLE = ['duplicate'];
   function withMarks(rows, marks){
     const by = new Map((marks || []).map(m => [String(m.proposal_id), m]));
     return (rows || []).map(r => {
       const m = by.get(String(r.proposal_id));
-      return { ...r, lu_state: r.state, mark: m || null, state: m && MARKABLE.includes(r.state) ? 'marked' : r.state };
+      const state = !m ? r.state
+        : m.mark === 'skipped' ? (SKIPPABLE.includes(r.state) ? 'skipped' : r.state)
+        : MARKABLE.includes(r.state) ? 'marked' : r.state;
+      return { ...r, lu_state: r.state, mark: m || null, state };
     });
   }
   const qboReceivePaymentUrl = (customerId) => 'https://qbo.intuit.com/app/recvpayment' + (customerId ? '?nameId=' + encodeURIComponent(customerId) : '');
@@ -285,7 +291,7 @@
   const failingChecks = (rows) => (rows || []).filter(r => r && r.ok === false).sort((a, b) => String(a.since || '').localeCompare(String(b.since || '')));
 
   window.AR_CORE = { BUCKETS, KINDS, STALE_HOURS, daysLate, bucketOf, money, moneyShort, addDays, summarize, tenantIndex, customerRows, matches, invoiceInBucket, sortCustomers, customersCsv, invoicesCsv, freshness, qboInvoiceUrl, qboCustomerUrl, qboPaymentUrl, canSee,
-    INCOMING, MARK_LABEL, withMarks, qboReceivePaymentUrl, incomingSummary, sortIncoming, incomingMatches, incomingCsv, BILLING, sortBilling, billingMatches, billingCsv,
+    INCOMING, MARK_LABEL, SKIPPABLE, withMarks, qboReceivePaymentUrl, incomingSummary, sortIncoming, incomingMatches, incomingCsv, BILLING, sortBilling, billingMatches, billingCsv,
     COLLECT, PAUSE_REASONS, HOLD_LABEL, STAGE_LABEL, sortCollections, collectionMatches, pendingAction, collectionsCsv,
     ME_BUCKETS, monthLabel, monthCustomers, monthEndCsv, tiesOut, failingChecks,
     BATCH_KIND, BATCH_STATUS, itemState, waitingBatches, batchRequest, leavingOut, toSend, batchCsv };
@@ -728,8 +734,14 @@
     const m = r.mark;
     if (m) return `<div style="margin-top:16px;padding:12px;border:1px solid var(--border, #e5e0d8);border-radius:10px">
         <b>${e(MARK_LABEL[m.mark] || m.mark)}</b>${m.qb_payment_id ? ` · QuickBooks payment <a href="${e(qboPaymentUrl(m.qb_payment_id))}" target="_blank" rel="noopener">#${e(m.qb_payment_id)} ↗</a>` : ''}
-        <div class="name-sub">Marked ${e(markedBy(m))}${m.note ? ' · ' + e(m.note) : ''}${r.state === 'marked' ? ' · Lu has not found the QuickBooks payment yet' : ''}</div>
+        <div class="name-sub">Marked ${e(markedBy(m))}${m.note ? ' · ' + e(m.note) : ''}${r.state === 'marked' ? ' · Lu has not found the QuickBooks payment yet' : ''}${m.mark === 'skipped' && r.state !== 'skipped' ? ' · Lu no longer says entered twice' : ''}</div>
         <button type="button" class="btn btn-ghost btn-mini" style="margin-top:8px" data-ar-imark="">Undo</button> <span class="name-sub" data-ar-imsg></span></div>`;
+    if (SKIPPABLE.includes(r.lu_state || r.state)) return `<div style="margin-top:16px;padding:12px;border:1px solid var(--border, #e5e0d8);border-radius:10px;display:grid;gap:8px">
+        <b>Not really entered twice?</b>
+        <div class="name-sub">If Lu got this wrong (e.g. Lu's payment was cancelled in QuickBooks and someone entered it again by hand), skip it so it leaves the problems list. Nothing changes in QuickBooks.</div>
+        <input data-ar-inote placeholder="Why it's fine (required), e.g. Lu's payment cancelled by Rashid, re-entered by hand" maxlength="300">
+        <div><button type="button" class="btn btn-primary" data-ar-imark="skipped">Skip</button></div>
+        <span class="name-sub" data-ar-imsg></span></div>`;
     if (!MARKABLE.includes(r.lu_state || r.state)) return '';
     const cid = r.suggested_customer_id || r.qb_customer_id;
     return `<div style="margin-top:16px;padding:12px;border:1px solid var(--border, #e5e0d8);border-radius:10px;display:grid;gap:8px">
@@ -752,7 +764,7 @@
     if (out) out.textContent = 'Saving…';
     const { error } = await sb().rpc('ar_incoming_mark', { p_proposal_id: Number(id), p_mark: mark || null, p_qb_payment_id: ref || '', p_note: note || '' });
     if (error) { if (out) out.textContent = 'Not saved: ' + (error.message || error); return; }
-    toast(mark ? 'Marked. Lu closes its Slack proposal within 2 hours.' : 'Mark removed.');
+    toast(mark === 'skipped' ? 'Skipped. It is off the problems list.' : mark ? 'Marked. Lu closes its Slack proposal within 2 hours.' : 'Mark removed.');
     const m = await sb().from('ar_incoming_marks').select('*').limit(5000);
     if (!m.error) { data.incomingMarks = m.data || []; data.incoming = withMarks(data.incomingRaw, data.incomingMarks); }
     render(); openIncoming(id);
@@ -939,6 +951,7 @@
       }
       const im = ev.target.closest('[data-ar-imark]');
       if (im) { const wrap = im.closest('[data-ar-inc-id]'); const v = (sel) => (wrap.querySelector(sel) || {}).value || '';
+        if (im.dataset.arImark === 'skipped' && v('[data-ar-inote]').trim().length < 3) { const o = wrap.querySelector('[data-ar-imsg]'); if (o) o.textContent = 'Say why it is fine first.'; return; }
         im.disabled = true; markIncoming(wrap.dataset.arIncId, im.dataset.arImark, v('[data-ar-iref]').trim(), v('[data-ar-inote]').trim(), wrap.querySelector('[data-ar-imsg]')); return; }
       const rs = ev.target.closest('[data-ar-resume]');
       if (rs) { const wrap = rs.closest('[data-ar-col-id]'); requestAction(wrap.dataset.arColId, 'resume', null, null, '', wrap.querySelector('[data-ar-pause-msg]')); return; }
