@@ -299,9 +299,31 @@
     for (const k of GUIDE_SHARED) { if (from && from[k]) out[k] = from[k]; else delete out[k]; }
     return out;
   }
+  // Website description (data.listing): the "About" text on every vanmates.com room page of this property.
+  // room_gids / inv_props record which inventory rooms and inventory houses it covers, worked out here at save time
+  // (the site can't run this matcher), so the site finds it by the room's Asana id or its inventory house id.
+  const LISTING_MAX = 2000;
+  const CODE_RE = /\b(door|lock ?box|lockbox|gate|wi-?fi|wifi|password|pin)\b[^.\n]{0,30}\b\d{3,}\b/i;
+  function listingFrom(text, rooms, meta) {
+    const about = cleanText(text, LISTING_MAX).replace(/\n{3,}/g, "\n\n");
+    const l = { about };
+    const gids = [...new Set((rooms || []).map((r) => String((r && r.gid) || "")).filter((g) => /^\d{6,30}$/.test(g)))];
+    const inv = [...new Set((rooms || []).map((r) => String((r && r.propertyId) || "")).filter(Boolean))];
+    if (gids.length) l.room_gids = gids;
+    if (inv.length) l.inv_props = inv;
+    if (meta && meta.at) l.updated_at = meta.at;
+    if (meta && meta.by) l.updated_by = meta.by;
+    return l;
+  }
+  function listingCheck(l) {
+    if (l.about && l.about.length < 40) return "Write at least a couple of sentences (40+ characters), or clear it to remove.";
+    if (CODE_RE.test(l.about || "")) return "That looks like a door code or password. Codes stay in Arrivals, not on the website.";
+    if (/https?:\/\/|www\./i.test(l.about || "")) return "No links please: the page shows plain text.";
+    return "";
+  }
   const hasGuide = (g) => !!g && typeof g === "object" && (GUIDE_TEXT.some(([k]) => !!g[k]) || !!g.cover_url || !!(g.links && Object.keys(g.links).length));
   const PR_CORE = { words, nums, index, resolve, roomLabel, tenantRoom, roomState, model, accessFor, contractRooms, roomNotes, noticeUntil, noticeCheck,
-    GUIDE_TEXT, GUIDE_LINKS, GUIDE_SHARED, COVER_RE, guideFrom, guideCheck, guideShare, hasGuide };
+    GUIDE_TEXT, GUIDE_LINKS, GUIDE_SHARED, COVER_RE, guideFrom, guideCheck, guideShare, hasGuide, listingFrom, listingCheck, LISTING_MAX };
   window.PR_CORE = PR_CORE;
   if (typeof document === "undefined" || !document.querySelector) return;
 
@@ -333,7 +355,7 @@
         ]);
         const base = vacFromInventory(rooms, props, Date.now());
         const extra = new Map((rooms || []).map((r) => [String(r.asana_gid), r]));
-        PR.inv = base.map((v) => { const r = extra.get(v.gid) || {}; return Object.assign(v, { bedrooms: r.bedrooms, bathrooms: r.bathrooms, layout: /^https?:\/\//.test(r.layout_url || "") ? r.layout_url : "" }); });
+        PR.inv = base.map((v) => { const r = extra.get(v.gid) || {}; return Object.assign(v, { propertyId: r.property_id || "", bedrooms: r.bedrooms, bathrooms: r.bathrooms, layout: /^https?:\/\//.test(r.layout_url || "") ? r.layout_url : "" }); });
         PR.access = { buildings: (ab && ab.data) || [], units: (au && au.data) || [], rooms: (ar && ar.data) || [] };
         PR.invAt = Date.now(); PR.err = "";
       } catch (e) {
@@ -724,6 +746,7 @@
     const sec = (title, body, sub, wide) => (body.trim() ? `<div class="card card-pad pr-sec${wide ? " pr-wide" : ""}"><div class="pr-sech"><b>${title}</b>${sub ? `<span class="hb-sub">${sub}</span>` : ""}</div>${body}</div>` : "");
     return `<div class="pr-info">
       ${guideSection(names)}
+      ${listingSection(names)}
       ${sec("The house", [
         item("Address", esc(p0.addr || (b && b.address) || (rooms[0] && rooms[0].addr) || (prof && prof.address) || "")),
         item("City", esc(p0.city || "")),
@@ -748,6 +771,52 @@
       ].join("") : item("Landlord", `<span class="hb-need">none linked</span> · link one under <a href="#" data-pr-goto="landlords">Landlords</a>`))}
     </div>`;
   }
+
+  // ── Website description (data.listing): the About text on the vanmates.com room pages ──
+  const LS = { edit: "", msg: "", busy: false, last: "" };
+  const listingOf = (name) => { const p = properties.find((x) => x.name === name); return (p && p.listing && typeof p.listing === "object") ? p.listing : null; };
+  function listingSection(names) {
+    if (names.length !== 1) return "";
+    const name = names[0], l = listingOf(name), editable = canEdit();
+    if (LS.edit === name) {
+      return `<form id="pr-lform" data-name="${esc(name)}" class="card card-pad pr-sec pr-wide" style="display:grid;gap:10px">
+        <div class="pr-sech"><b>Edit website description</b><span class="hb-sub">${esc(name)} · shown as “About” on every room of this property at vanmates.com</span></div>
+        <textarea class="form-input" name="about" rows="7" maxlength="${PR_CORE.LISTING_MAX}" placeholder="e.g. A bright 5-bedroom house on a quiet street in Lynn Valley, North Vancouver. Shared kitchen and living room, backyard, laundry in the house. 10 minutes' walk to Lynn Valley Centre; the 228 bus goes downtown and to the SeaBus.">${esc((l && l.about) || "")}</textarea>
+        <div class="hb-sub">2–4 short paragraphs about the home and the area, in English. Facts only: what the house has and what's nearby. No door codes, Wi-Fi, prices or tenant names. Leave empty to show nothing.</div>
+        ${LS.msg ? `<div class="hb-sub" role="alert" style="color:#B3261E">${esc(LS.msg)}</div>` : ""}
+        <div style="display:flex;gap:8px"><button class="btn btn-primary tn-mini" type="submit" ${LS.busy ? "disabled" : ""}>${LS.busy ? "Saving…" : "Save"}</button><button class="btn btn-ghost tn-mini" type="button" data-pr-lcancel>Cancel</button></div>
+      </form>`;
+    }
+    const sub = l && l.updated_at ? "updated " + esc(dt(l.updated_at)) + (l.updated_by ? " by " + esc(l.updated_by) : "") : "";
+    return `<div class="card card-pad pr-sec pr-wide" data-pr-listing="${esc(name)}"><div class="pr-sech"><b>Website description</b><span class="hb-sub">“About” on the room pages at vanmates.com${sub ? " · " + sub : ""}</span>
+        ${editable ? `<button type="button" class="btn btn-ghost tn-mini" style="margin-left:auto" data-pr-ledit="${esc(name)}">${l && l.about ? "Edit" : "+ Add description"}</button>` : ""}</div>
+      ${l && l.about ? `<div style="white-space:pre-line">${esc(l.about)}</div><div class="hb-sub">Shown on ${(l.room_gids || []).length} room${(l.room_gids || []).length === 1 ? "" : "s"}${(l.inv_props || []).length ? " and any new room in the same house" : ""}.</div>` : `<p class="hb-sub">Nothing yet. A few sentences about the home and the area help students choose (room pages show no description until you add one).</p>`}
+      ${LS.msg && LS.edit === "" && LS.last === name ? `<div class="hb-sub" role="status" style="color:#1E6B3A">${esc(LS.msg)}</div>` : ""}</div>`;
+  }
+  async function saveListing(f) {
+    const name = f.dataset.name;
+    const who = (typeof CURRENT_USER !== "undefined" && CURRENT_USER && (CURRENT_USER.name || CURRENT_USER.email)) || "";
+    const e = getModel().props.get(name);
+    const l = PR_CORE.listingFrom(f.elements.namedItem("about").value, (e && e.rooms) || [], { at: new Date().toISOString(), by: who });
+    const bad = PR_CORE.listingCheck(l);
+    if (bad) { LS.msg = bad; renderDetail(); return; }
+    const p = properties.find((x) => x.name === name);
+    if (!p || !window.vmDb || !window.vmDb.upsert) { LS.msg = "Couldn't save: not signed in."; renderDetail(); return; }
+    LS.busy = true; LS.msg = ""; renderDetail();
+    const before = p.listing;
+    if (l.about) p.listing = l; else delete p.listing;
+    const ok = await window.vmDb.upsert("properties", p);
+    LS.busy = false;
+    if (!ok) { if (before) p.listing = before; else delete p.listing; LS.msg = "Couldn't save (only admins can edit properties)."; renderDetail(); return; }
+    LS.edit = ""; LS.last = name; LS.msg = l.about ? "Saved. It shows on the website within a few minutes." : "Removed from the website.";
+    if (typeof showToast === "function") showToast("Website description saved");
+    renderDetail();
+  }
+  document.addEventListener("submit", (e) => {
+    if (!e.target || e.target.id !== "pr-lform") return;
+    e.preventDefault();
+    saveListing(e.target);
+  });
 
   // ── House guide (data.guide): shown in the tenant app's House tab ──
   const GD = { edit: "", msg: "", busy: false, share: true };
@@ -882,6 +951,8 @@
   function onClick(e) {
     const an = e.target.closest(".pr-anote");
     if (an) { an.classList.toggle("pr-open"); return; }
+    const le = e.target.closest("[data-pr-ledit],[data-pr-lcancel]");
+    if (le) { e.preventDefault(); LS.msg = ""; LS.edit = le.hasAttribute("data-pr-lcancel") ? "" : le.dataset.prLedit; renderDetail(); return; }
     const ge = e.target.closest("[data-pr-gedit],[data-pr-gcancel]");
     if (ge) { e.preventDefault(); GD.msg = ""; GD.edit = ge.hasAttribute("data-pr-gcancel") ? "" : ge.dataset.prGedit; renderDetail(); return; }
     const a = e.target.closest("[data-pr-mode],[data-pr-rf],[data-pr-back],[data-pr-open],[data-pr-tab],[data-pr-tenant],[data-pr-add],[data-pr-addroom],[data-pr-copy],[data-pr-ll],[data-pr-goto],[data-pr-tenants],[data-pr-asana],[data-pr-ndel],[data-pr-ndel-ok]");
