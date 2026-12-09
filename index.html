@@ -2020,7 +2020,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-08-keys1"></script>
+<script src="pms-supabase.js?v=2026-12-08-bath1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -42383,7 +42383,10 @@ function hmWebsiteCompleteness({ profile, host, rooms, roomDetails, listing, geo
     const bookable = rooms.filter(r => r && String(r.host_id) === String(p.host_id || (host && host.host_id)) && r.bookable === true && !r.archived_at);
     if (!bookable.some(r => override || Math.round(Number(r.weekly_rate) || 0) > 0)) out.push("A bookable room with a weekly price");
   }
-  if (!(roomDetails || []).some(d => d && (d.bathroom === "private" || d.bathroom === "shared"))) out.push("Room details with a bathroom type");
+  // Same rule as the Worker (src/core/publichost.ts): the bathroom type must be on one of this host's rooms.
+  const roomIds = rooms == null ? null : new Set(rooms.map(r => r && String(r.room_id)));
+  if (!(roomDetails || []).some(d => d && (d.bathroom === "private" || d.bathroom === "shared")
+    && (roomIds == null || roomIds.has(String(d.room_id))))) out.push("Bathroom type on a room (pick it under Bathroom below)");
   return out;
 }
 // The Website settings fields from the form → { ok, value } | { ok:false, error }. public_id is never sent.
@@ -42538,13 +42541,73 @@ function hmWebBox(h, p){
     </div>
     <div data-hm-web-photos style="margin-top:6px">${hmWebPhotosHtml(h.host_id, p.website_photo_ids || [])}</div>
     </fieldset>
+    <div data-hm-web-baths style="margin-top:8px">${hmWebBathsHtml(h.host_id)}</div>
     <div data-hm-web-check style="margin-top:6px"></div>
   </div>`;
 }
+// Bathroom per room (hm_room_details.bathroom). The website and the private-bathroom shortlist need it, and
+// until now only the become-a-host application wrote it. Each pick saves at once (staff RLS: insert + update).
+function hmWebBathRooms(hostId){
+  return (HM.rooms || []).filter(r => String(r.host_id) === String(hostId) && !r.archived_at);
+}
+function hmWebBathsHtml(hostId){
+  const head = '<div class="card-sub" style="margin-bottom:4px"><b>Bathroom</b> for each room: private (only this student uses it) or shared.</div>';
+  if (!HM.roomsLoaded) return head + `<div class="card-sub">${HM.roomsLoading ? "Loading rooms…" : "Rooms not loaded yet."}</div>`;
+  const rooms = hmWebBathRooms(hostId);
+  if (!rooms.length) return head + '<div class="card-sub">This host has no rooms: add one on the host card.</div>';
+  const det = new Map((HM.roomDetails || []).map(d => [String(d.room_id), d]));
+  return head + rooms.map(r => {
+    const cur = (det.get(String(r.room_id)) || {}).bathroom || "";
+    const opt = (v, t) => `<option value="${v}"${cur === v ? " selected" : ""}>${t}</option>`;
+    const name = hmEsc(r.label || r.room_id);
+    return `<div style="display:flex;align-items:center;gap:10px;margin:4px 0;flex-wrap:wrap">
+      <span style="min-width:10em">${name}</span>
+      <select class="form-input" style="width:auto;margin:0" aria-label="Bathroom for ${name}" data-hm-bath="${hmEsc(r.room_id)}" data-hm-bath-host="${hmEsc(hostId)}">
+        ${cur ? "" : opt("", "Choose…")}${opt("private", "Private bathroom")}${opt("shared", "Shared bathroom")}
+      </select>
+      <span class="card-sub" data-hm-bath-msg="${hmEsc(r.room_id)}"></span></div>`;
+  }).join("");
+}
+document.addEventListener("change", async (ev) => {
+  const sel = ev.target.closest && ev.target.closest("[data-hm-bath]");
+  if (!sel) return;
+  const roomId = sel.dataset.hmBath, hostId = sel.dataset.hmBathHost, val = sel.value;
+  if (val !== "private" && val !== "shared") return;
+  const msg = sel.parentElement.querySelector(`[data-hm-bath-msg="${CSS.escape(roomId)}"]`);
+  const sb = window.vmDb && window.vmDb.sb;
+  if (!sb) { if (msg) msg.textContent = "Not signed in"; return; }
+  const before = ((HM.roomDetails || []).find(d => String(d.room_id) === String(roomId)) || {}).bathroom || "";
+  sel.disabled = true;
+  if (msg) { msg.style.color = ""; msg.textContent = "Saving…"; }
+  try {
+    const { error } = await sb.from("hm_room_details")
+      .upsert({ room_id: String(roomId), host_id: String(hostId), bathroom: val, updated_at: new Date().toISOString() }, { onConflict: "room_id" });
+    if (error) throw error;
+    const list = HM.roomDetails || (HM.roomDetails = []);
+    const row = list.find(d => String(d.room_id) === String(roomId));
+    if (row) { row.bathroom = val; row.host_id = hostId; } else list.push({ room_id: String(roomId), host_id: String(hostId), bathroom: val });
+    const blank = sel.querySelector('option[value=""]');
+    if (blank) blank.remove();
+    if (msg) msg.textContent = "Saved";
+    hmWebRefresh(hostId);
+  } catch (e) {
+    sel.value = before;  // show what is really saved
+    if (msg) { msg.style.color = "var(--red)"; msg.textContent = "Not saved: " + ((e && e.message) || "error"); }
+  } finally {
+    sel.disabled = false;
+  }
+});
+
 // The checklist, the toggle's lock and the website link, from what is typed now. Never touches the typed values.
 function hmWebRefresh(hostId){
   const root = hmWebRoot(hostId);
   if (!root) return;
+  // Rooms arrive after the row is drawn: fill the bathroom pickers once, never while one is in use.
+  const baths = root.querySelector("[data-hm-web-baths]");
+  if (baths && !baths.contains(document.activeElement) && baths.dataset.loaded !== "1") {
+    baths.innerHTML = hmWebBathsHtml(hostId);
+    if (HM.roomsLoaded) baths.dataset.loaded = "1";
+  }
   const saved = (HM.profiles || []).find(p => p.host_id === hostId) || {};
   const cols = hmWebCols();
   const missing = hmWebMissing(hostId);
