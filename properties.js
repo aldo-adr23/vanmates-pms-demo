@@ -304,9 +304,29 @@
   // (the site can't run this matcher), so the site finds it by the room's Asana id or its inventory house id.
   const LISTING_MAX = 2000;
   const CODE_RE = /\b(door|lock ?box|lockbox|gate|wi-?fi|wifi|password|pin)\b[^.\n]{0,30}\b\d{3,}\b/i;
-  function listingFrom(text, rooms, meta) {
+  // Building amenities on the room pages (Paola 2026-12-09): which shared spaces the building has, each with an
+  // optional photo uploaded here (public app-events bucket, listing-amenities/). The site adds the photos to every
+  // room's gallery with the amenity's icon, so people comparing rooms see what they'd have access to.
+  const AMENITIES = [["gym", "Gym"], ["cowork", "Coworking / study room"], ["pool", "Pool"], ["rooftop", "Rooftop / terrace"],
+    ["lounge", "Lounge / party room"], ["laundry", "Laundry room"], ["bikes", "Bike storage"], ["parking", "Parking"], ["concierge", "Concierge / security"]];
+  const AMENITY_KEYS = new Set(AMENITIES.map(([k]) => k));
+  const AMENITY_RE = /^https:\/\/recbwmihyinlgxnymcmc\.supabase\.co\/storage\/v1\/object\/public\/app-events\/listing-amenities\/[A-Za-z0-9._\/-]+\.(jpg|jpeg|png|webp)$/;
+  function amenitiesFrom(list) {
+    const out = [], seen = new Set();
+    for (const a of Array.isArray(list) ? list : []) {
+      const k = a && String(a.k || "");
+      if (!AMENITY_KEYS.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      const photo = String((a && a.photo) || "").trim();
+      out.push(AMENITY_RE.test(photo) ? { k, photo } : { k });
+    }
+    return AMENITIES.map(([k]) => out.find((a) => a.k === k)).filter(Boolean); // fixed order
+  }
+  function listingFrom(text, rooms, meta, amenities) {
     const about = cleanText(text, LISTING_MAX).replace(/\n{3,}/g, "\n\n");
     const l = { about };
+    const am = amenitiesFrom(amenities);
+    if (am.length) l.amenities = am;
     const gids = [...new Set((rooms || []).map((r) => String((r && r.gid) || "")).filter((g) => /^\d{6,30}$/.test(g)))];
     const inv = [...new Set((rooms || []).map((r) => String((r && r.propertyId) || "")).filter(Boolean))];
     if (gids.length) l.room_gids = gids;
@@ -315,6 +335,7 @@
     if (meta && meta.by) l.updated_by = meta.by;
     return l;
   }
+  const hasListing = (l) => !!l && typeof l === "object" && (!!l.about || !!(l.amenities && l.amenities.length));
   function listingCheck(l) {
     if (l.about && l.about.length < 40) return "Write at least a couple of sentences (40+ characters), or clear it to remove.";
     if (CODE_RE.test(l.about || "")) return "That looks like a door code or password. Codes stay in Arrivals, not on the website.";
@@ -323,7 +344,7 @@
   }
   const hasGuide = (g) => !!g && typeof g === "object" && (GUIDE_TEXT.some(([k]) => !!g[k]) || !!g.cover_url || !!(g.links && Object.keys(g.links).length));
   const PR_CORE = { words, nums, index, resolve, roomLabel, tenantRoom, roomState, model, accessFor, contractRooms, roomNotes, noticeUntil, noticeCheck,
-    GUIDE_TEXT, GUIDE_LINKS, GUIDE_SHARED, COVER_RE, guideFrom, guideCheck, guideShare, hasGuide, listingFrom, listingCheck, LISTING_MAX };
+    GUIDE_TEXT, GUIDE_LINKS, GUIDE_SHARED, COVER_RE, guideFrom, guideCheck, guideShare, hasGuide, listingFrom, listingCheck, LISTING_MAX, AMENITIES, AMENITY_RE, amenitiesFrom, hasListing };
   window.PR_CORE = PR_CORE;
   if (typeof document === "undefined" || !document.querySelector) return;
 
@@ -783,32 +804,43 @@
         <div class="pr-sech"><b>Edit website description</b><span class="hb-sub">${esc(name)} · shown as “About” on every room of this property at vanmates.com</span></div>
         <textarea class="form-input" name="about" rows="7" maxlength="${PR_CORE.LISTING_MAX}" placeholder="e.g. A bright 5-bedroom house on a quiet street in Lynn Valley, North Vancouver. Shared kitchen and living room, backyard, laundry in the house. 10 minutes' walk to Lynn Valley Centre; the 228 bus goes downtown and to the SeaBus.">${esc((l && l.about) || "")}</textarea>
         <div class="hb-sub">2–4 short paragraphs about the home and the area, in English. Facts only: what the house has and what's nearby. No door codes, Wi-Fi, prices or tenant names. Leave empty to show nothing.</div>
+        <div class="pr-sech" style="margin-top:6px"><b>Building amenities</b><span class="hb-sub">Tick what residents can use. Add a photo and it joins every room's photo gallery with the amenity's icon.</span></div>
+        <div style="display:grid;gap:6px">${PR_CORE.AMENITIES.map(([k, lab]) => { const a = ((l && l.amenities) || []).find((x) => x.k === k); return `<div data-pr-am="${k}" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <label style="display:flex;align-items:center;gap:6px;min-width:210px"><input type="checkbox" name="am_${k}" ${a ? "checked" : ""}> ${esc(lab)}</label>
+          <input type="hidden" name="amp_${k}" value="${esc((a && a.photo) || "")}">
+          <img data-pr-am-img alt="" style="width:56px;height:40px;object-fit:cover;border-radius:6px;${a && a.photo ? "" : "display:none"}" ${a && a.photo ? `src="${esc(a.photo)}"` : ""}>
+          <label class="btn btn-ghost tn-mini"><span data-pr-am-lbl>${a && a.photo ? "Change photo" : "Add photo"}</span><input type="file" name="amfile_${k}" accept="image/jpeg,image/png,image/webp" hidden></label>
+          <button type="button" class="btn btn-ghost tn-mini" data-pr-am-rm ${a && a.photo ? "" : "hidden"}>Remove photo</button>
+        </div>`; }).join("")}</div>
         ${LS.msg ? `<div class="hb-sub" role="alert" style="color:#B3261E">${esc(LS.msg)}</div>` : ""}
         <div style="display:flex;gap:8px"><button class="btn btn-primary tn-mini" type="submit" ${LS.busy ? "disabled" : ""}>${LS.busy ? "Saving…" : "Save"}</button><button class="btn btn-ghost tn-mini" type="button" data-pr-lcancel>Cancel</button></div>
       </form>`;
     }
     const sub = l && l.updated_at ? "updated " + esc(dt(l.updated_at)) + (l.updated_by ? " by " + esc(l.updated_by) : "") : "";
     return `<div class="card card-pad pr-sec pr-wide" data-pr-listing="${esc(name)}"><div class="pr-sech"><b>Website description</b><span class="hb-sub">“About” on the room pages at vanmates.com${sub ? " · " + sub : ""}</span>
-        ${editable ? `<button type="button" class="btn btn-ghost tn-mini" style="margin-left:auto" data-pr-ledit="${esc(name)}">${l && l.about ? "Edit" : "+ Add description"}</button>` : ""}</div>
-      ${l && l.about ? `<div style="white-space:pre-line">${esc(l.about)}</div><div class="hb-sub">Shown on ${(l.room_gids || []).length} room${(l.room_gids || []).length === 1 ? "" : "s"}${(l.inv_props || []).length ? " and any new room in the same house" : ""}.</div>` : `<p class="hb-sub">Nothing yet. A few sentences about the home and the area help students choose (room pages show no description until you add one).</p>`}
+        ${editable ? `<button type="button" class="btn btn-ghost tn-mini" style="margin-left:auto" data-pr-ledit="${esc(name)}">${PR_CORE.hasListing(l) ? "Edit" : "+ Add description & amenities"}</button>` : ""}</div>
+      ${l && l.about ? `<div style="white-space:pre-line">${esc(l.about)}</div>` : `<p class="hb-sub">No description yet. A few sentences about the home and the area help students choose (room pages show no description until you add one).</p>`}
+      ${l && l.amenities && l.amenities.length ? `<div class="pr-kv"><span>Amenities</span><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${l.amenities.map((a) => { const lab = (PR_CORE.AMENITIES.find(([k]) => k === a.k) || [, a.k])[1]; return a.photo ? `<span style="display:inline-flex;align-items:center;gap:6px"><img src="${esc(a.photo)}" alt="" style="width:40px;height:30px;object-fit:cover;border-radius:4px">${esc(lab)}</span>` : `<span>${esc(lab)} <span class="hb-sub">(no photo)</span></span>`; }).join(" · ")}</div></div>` : ""}
+      ${PR_CORE.hasListing(l) ? `<div class="hb-sub">Shown on ${(l.room_gids || []).length} room${(l.room_gids || []).length === 1 ? "" : "s"}${(l.inv_props || []).length ? " and any new room in the same house" : ""}.</div>` : ""}
       ${LS.msg && LS.edit === "" && LS.last === name ? `<div class="hb-sub" role="status" style="color:#1E6B3A">${esc(LS.msg)}</div>` : ""}</div>`;
   }
   async function saveListing(f) {
     const name = f.dataset.name;
     const who = (typeof CURRENT_USER !== "undefined" && CURRENT_USER && (CURRENT_USER.name || CURRENT_USER.email)) || "";
     const e = getModel().props.get(name);
-    const l = PR_CORE.listingFrom(f.elements.namedItem("about").value, (e && e.rooms) || [], { at: new Date().toISOString(), by: who });
+    const am = PR_CORE.AMENITIES.filter(([k]) => f.elements.namedItem("am_" + k).checked).map(([k]) => ({ k, photo: f.elements.namedItem("amp_" + k).value }));
+    const l = PR_CORE.listingFrom(f.elements.namedItem("about").value, (e && e.rooms) || [], { at: new Date().toISOString(), by: who }, am);
     const bad = PR_CORE.listingCheck(l);
     if (bad) { LS.msg = bad; renderDetail(); return; }
     const p = properties.find((x) => x.name === name);
     if (!p || !window.vmDb || !window.vmDb.upsert) { LS.msg = "Couldn't save: not signed in."; renderDetail(); return; }
     LS.busy = true; LS.msg = ""; renderDetail();
     const before = p.listing;
-    if (l.about) p.listing = l; else delete p.listing;
+    if (PR_CORE.hasListing(l)) p.listing = l; else delete p.listing;
     const ok = await window.vmDb.upsert("properties", p);
     LS.busy = false;
     if (!ok) { if (before) p.listing = before; else delete p.listing; LS.msg = "Couldn't save (only admins can edit properties)."; renderDetail(); return; }
-    LS.edit = ""; LS.last = name; LS.msg = l.about ? "Saved. It shows on the website within a few minutes." : "Removed from the website.";
+    LS.edit = ""; LS.last = name; LS.msg = PR_CORE.hasListing(l) ? "Saved. It shows on the website within a few minutes." : "Removed from the website.";
     if (typeof showToast === "function") showToast("Website description saved");
     renderDetail();
   }
@@ -816,6 +848,35 @@
     if (!e.target || e.target.id !== "pr-lform") return;
     e.preventDefault();
     saveListing(e.target);
+  });
+  async function uploadAmenity(f, row, file) {
+    const k = row.dataset.prAm, lbl = row.querySelector("[data-pr-am-lbl]"), img = row.querySelector("[data-pr-am-img]"), rm = row.querySelector("[data-pr-am-rm]");
+    if (!file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 8 * 1024 * 1024) { if (typeof showToast === "function") showToast("Use a JPG, PNG or WebP photo under 8 MB."); return; }
+    const sb = window.vmDb && window.vmDb.sb; if (!sb) return;
+    lbl.textContent = "Uploading…";
+    try {
+      const slug = String(f.dataset.name || "house").toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "house";
+      const ext = file.type === "image/png" ? "png" : file.type === "image/webp" ? "webp" : "jpg";
+      const path = `listing-amenities/${slug}/${k}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const up = await sb.storage.from("app-events").upload(path, file, { contentType: file.type, upsert: false });
+      if (up.error) throw up.error;
+      const url = sb.storage.from("app-events").getPublicUrl(path).data.publicUrl;
+      f.elements.namedItem("amp_" + k).value = url; f.elements.namedItem("am_" + k).checked = true;
+      img.src = url; img.style.display = ""; rm.hidden = false; lbl.textContent = "Change photo";
+    } catch (err) { lbl.textContent = "Add photo"; if (typeof showToast === "function") showToast("Couldn't upload the photo. Please try again."); }
+  }
+  document.addEventListener("change", (e) => {
+    const f = e.target && e.target.closest && e.target.closest("#pr-lform"); if (!f) return;
+    const row = e.target.closest("[data-pr-am]");
+    if (row && /^amfile_/.test(e.target.name)) { uploadAmenity(f, row, e.target.files && e.target.files[0]); e.target.value = ""; }
+  });
+  document.addEventListener("click", (e) => {
+    const b = e.target && e.target.closest && e.target.closest("[data-pr-am-rm]"); if (!b) return;
+    const row = b.closest("[data-pr-am]"), f = b.closest("#pr-lform"); if (!row || !f) return;
+    f.elements.namedItem("amp_" + row.dataset.prAm).value = "";
+    const img = row.querySelector("[data-pr-am-img]"); img.removeAttribute("src"); img.style.display = "none"; b.hidden = true;
+    row.querySelector("[data-pr-am-lbl]").textContent = "Add photo";
   });
 
   // ── House guide (data.guide): shown in the tenant app's House tab ──
