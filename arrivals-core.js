@@ -230,7 +230,7 @@ var APP_ANDROID_URL = "https://play.google.com/store/apps/details?id=com.vanmate
 var APP_WEB_URL = "https://vanmates.com/app";
 var WEL_SERIF = "'Playfair Display', Georgia, 'Times New Roman', serif";
 
-function welRow(inner, pad) { return '<tr><td style="padding:' + pad + '">' + inner + "</td></tr>"; }
+function welRow(inner, pad) { return '<tr><td class="wel-pad" style="padding:' + pad + '">' + inner + "</td></tr>"; }
 function welH2(text) {
   return '<h2 style="margin:0;font-family:' + WEL_SERIF + ';font-size:22px;line-height:1.25;font-weight:600;color:#2B211A">' + text + "</h2>";
 }
@@ -241,11 +241,11 @@ function welHero(w) {
   // Photo is a real <img> (Gmail strips CSS/attribute background images): dark logo bar -> photo strip that
   // fades into the dark heading panel -> curved bottom edge image. Every client shows the same thing.
   var pill = w.pill ? '<span style="display:inline-block;padding:5px 12px;border:1px solid #CFC4B4;border-radius:999px;font-size:12px;font-weight:600;color:#FFFDF8;background-color:#54463B">' + w.pill + "</span>" : "";
-  return '<tr><td bgcolor="#2B211A" style="background:#2B211A;padding:26px 36px 6px;border-radius:14px 14px 0 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
+  return '<tr><td class="wel-pad" bgcolor="#2B211A" style="background:#2B211A;padding:26px 36px 6px;border-radius:14px 14px 0 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
     + '<td><a href="https://vanmates.com/" style="text-decoration:none;color:#FFFDF8;font-family:' + WEL_SERIF + ';font-size:22px;font-weight:700">vanmates</a></td>'
     + '<td align="right">' + pill + "</td></tr></table></td></tr>"
     + '<tr><td bgcolor="#2B211A" style="background:#2B211A;font-size:0;line-height:0"><img src="' + WEL_IMG + w.photo + '" width="598" alt="" style="display:block;border:0;width:100%;max-width:598px;height:auto"></td></tr>'
-    + '<tr><td bgcolor="#2B211A" style="background:#2B211A;padding:0 36px 18px">'
+    + '<tr><td class="wel-pad" bgcolor="#2B211A" style="background:#2B211A;padding:0 36px 18px">'
     + '<p style="margin:0;font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#FAF5ED">' + w.eyebrow + "</p>"
     + '<h1 style="margin:8px 0 0;font-family:' + WEL_SERIF + ';font-size:34px;line-height:1.15;font-weight:600;color:#FFFDF8">' + w.heading + "</h1>"
     + (w.sub ? '<p style="margin:10px 0 0;font-size:16px;line-height:1.5;color:#FAF5ED">' + w.sub + "</p>" : "")
@@ -256,7 +256,7 @@ function welSummary(cells) {
   if (!cells.length) return "";
   var pct = Math.floor(100 / cells.length) + "%";
   var tds = cells.map(function (c, i) {
-    return '<td valign="top" width="' + pct + '" style="padding:16px 18px;' + (i ? "border-left:1px solid #E4DBC9;" : "") + '">'
+    return '<td class="wel-cell" valign="top" width="' + pct + '" style="padding:16px 18px;' + (i ? "border-left:1px solid #E4DBC9;" : "") + '">'
       + '<p style="margin:0;font-size:12px;line-height:1.4;color:#736457">' + c[0] + "</p>"
       + '<p style="margin:4px 0 0;font-size:15px;line-height:1.35;font-weight:700;color:#2B211A">' + c[1] + "</p>"
       + (c[2] ? '<p style="margin:2px 0 0;font-size:13px;line-height:1.4;color:#736457">' + c[2] + "</p>" : "") + "</td>";
@@ -315,8 +315,8 @@ function welApp(b) {
   var left = '<h2 style="margin:0;font-family:' + WEL_SERIF + ';font-size:23px;line-height:1.2;font-weight:600;color:#2B211A">' + b.title + "</h2>"
     + '<p style="margin:8px 0 0;font-size:14px;line-height:1.55;color:#54463B">' + b.text + "</p>"
     + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px"><tr>'
-    + '<td style="padding:0 8px 8px 0">' + badge(APP_IOS_URL, "badge-app-store.png", "Download on the App Store", 124) + "</td>"
-    + '<td style="padding:0 0 8px 0">' + badge(APP_ANDROID_URL, "badge-google-play.png", "Get it on Google Play", 136) + "</td></tr></table>"
+    + '<td class="wel-badge" style="padding:0 8px 8px 0">' + badge(APP_IOS_URL, "badge-app-store.png", "Download on the App Store", 124) + "</td>"
+    + '<td class="wel-badge" style="padding:0 0 8px 0">' + badge(APP_ANDROID_URL, "badge-google-play.png", "Get it on Google Play", 136) + "</td></tr></table>"
     + '<p style="margin:6px 0 0;font-size:13px;line-height:1.5;color:#54463B"><strong style="color:#2B211A">Signing in:</strong> enter ' + b.email
     + " (the email this came to), then the 6-digit code we email you. No password." + (b.extra ? " " + b.extra : "")
     + ' Or use the <a href="' + APP_WEB_URL + '" style="color:#B94A3F">web app</a>.</p>';
@@ -338,10 +338,11 @@ function renderWelcome(w) {
   // stripped here, like htmlOf does for template text.
   return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>' + w.subject + "</title>"
     + "<style>@media only screen and (max-width:520px){.wel-phone{display:none!important;width:0!important;max-height:0!important;overflow:hidden!important}"
-    + ".wel-app{padding:22px!important}.wel-pad{padding-left:20px!important;padding-right:20px!important}}</style></head>\n"
+    + ".wel-app{padding:22px!important}.wel-pad{padding-left:20px!important;padding-right:20px!important}"
+    + ".wel-outer{padding:12px 6px!important}.wel-cell{padding:12px 10px!important}}@media only screen and (max-width:360px){.wel-badge{display:block!important}.wel-app{padding:18px!important}}</style></head>\n"
     + '<body style="margin:0;padding:0;background:#FAF5ED;font-family:' + T.sans + ';color:#2B211A;-webkit-font-smoothing:antialiased">\n'
     + preheader(w.preheader) + "\n"
-    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#FAF5ED" style="background:#FAF5ED">\n<tr><td align="center" style="padding:32px 12px">\n'
+    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#FAF5ED" style="background:#FAF5ED">\n<tr><td class="wel-outer" align="center" style="padding:32px 12px">\n'
     + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" bgcolor="#FFFDF8" style="max-width:600px;width:100%;background:#FFFDF8;border:1px solid #E4DBC9;border-radius:14px;font-family:' + T.sans + '">\n'
     + welHero(w.hero) + "\n" + welSummary(w.summary) + "\n" + w.blocks.join("\n")
     + "\n</table>\n</td></tr>\n</table>\n</body></html>").replace(MK_RE, "");
