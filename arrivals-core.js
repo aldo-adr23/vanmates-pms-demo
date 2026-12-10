@@ -217,6 +217,220 @@ ${blocks.join("\n")}
 
 /* ---- END email-template paste ---------------------------------------- */
 
+/* ---- Welcome layout (design E, 2026-12-10) --------------------------------
+   The arrival-instructions and booking-welcome emails: a photo header like vanmates.com, a move-in / room /
+   move-out card, then the email's own sections and a "get the app" banner. Built from table rows like the shell
+   above. The photo's dark fade, curved bottom and rounded corners are baked into the image (email clients drop CSS
+   gradients); Outlook for Windows shows no background image and falls back to the dark bgcolor, which the white
+   heading still reads on. The card's negative top margin (overlap on the curve) is honoured by Apple Mail and
+   ignored by clients that strip it, where the card simply starts under the curve. Images: scripts/email-images.py. */
+var WEL_IMG = "https://portal.vanmates.com/email/";
+var APP_IOS_URL = "https://apps.apple.com/ca/app/vanmates-housing/id6469110267";
+var APP_ANDROID_URL = "https://play.google.com/store/apps/details?id=com.vanmates.appz";
+var APP_WEB_URL = "https://vanmates.com/app";
+var WEL_SERIF = "'Playfair Display', Georgia, 'Times New Roman', serif";
+
+function welRow(inner, pad) { return '<tr><td style="padding:' + pad + '">' + inner + "</td></tr>"; }
+function welH2(text) {
+  return '<h2 style="margin:0;font-family:' + WEL_SERIF + ';font-size:22px;line-height:1.25;font-weight:600;color:#2B211A">' + text + "</h2>";
+}
+function welP(html, extra) {
+  return '<p style="margin:0 0 12px;font-size:16px;line-height:1.55;color:#2B211A' + (extra || "") + '">' + html + "</p>";
+}
+function welHero(w) {
+  var pill = w.pill ? '<span style="display:inline-block;padding:5px 12px;border:1px solid #CFC4B4;border-radius:999px;font-size:12px;font-weight:600;color:#FFFDF8;background-color:#54463B">' + w.pill + "</span>" : "";
+  var img = WEL_IMG + w.photo;
+  return '<tr><td background="' + img + '" bgcolor="#2B211A" valign="top" style="background-color:#2B211A;background-image:url(\'' + img + '\');background-size:cover;background-position:center bottom;background-repeat:no-repeat;border-radius:14px 14px 0 0">'
+    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" height="380" style="height:380px">'
+    + '<tr><td valign="top" style="padding:28px 36px 0;height:40px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
+    + '<td><a href="https://vanmates.com/" style="text-decoration:none;color:#FFFDF8;font-family:' + WEL_SERIF + ';font-size:22px;font-weight:700">vanmates</a></td>'
+    + '<td align="right">' + pill + "</td></tr></table></td></tr>"
+    + '<tr><td valign="bottom" style="padding:0 36px 60px">'
+    + '<p style="margin:0;font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#FAF5ED">' + w.eyebrow + "</p>"
+    + '<h1 style="margin:8px 0 0;font-family:' + WEL_SERIF + ';font-size:34px;line-height:1.15;font-weight:600;color:#FFFDF8">' + w.heading + "</h1>"
+    + (w.sub ? '<p style="margin:10px 0 0;font-size:16px;line-height:1.5;color:#FAF5ED">' + w.sub + "</p>" : "")
+    + "</td></tr></table></td></tr>";
+}
+function welSummary(cells) {
+  if (!cells.length) return "";
+  var pct = Math.floor(100 / cells.length) + "%";
+  var tds = cells.map(function (c, i) {
+    return '<td valign="top" width="' + pct + '" style="padding:16px 18px;' + (i ? "border-left:1px solid #E4DBC9;" : "") + '">'
+      + '<p style="margin:0;font-size:12px;line-height:1.4;color:#736457">' + c[0] + "</p>"
+      + '<p style="margin:4px 0 0;font-size:15px;line-height:1.35;font-weight:700;color:#2B211A">' + c[1] + "</p>"
+      + (c[2] ? '<p style="margin:2px 0 0;font-size:13px;line-height:1.4;color:#736457">' + c[2] + "</p>" : "") + "</td>";
+  }).join("");
+  return welRow('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#FFFDF8" style="margin-top:-36px;background:#FFFDF8;border:1px solid #E4DBC9;border-radius:12px;box-shadow:0 6px 18px rgba(43,33,26,0.10)"><tr>' + tds + "</tr></table>", "0 28px");
+}
+function welCircle(n) {
+  return '<td valign="top" width="28" style="width:28px;padding:0 14px 0 0"><div style="width:28px;height:28px;line-height:28px;border-radius:14px;background:#EFE7D4;color:#2B211A;font-size:14px;font-weight:700;text-align:center">' + n + "</div></td>";
+}
+// steps: [{label, sub?, value?, link?:[text,url]}] -> numbered rows; value is the code at the right.
+function welSteps(steps) {
+  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:14px;border-bottom:1px solid #E4DBC9">'
+    + steps.map(function (s, i) {
+      var left = '<p style="margin:0;font-size:16px;line-height:1.45;color:#2B211A' + (s.strong ? ";font-weight:600" : "") + '">' + s.label + "</p>"
+        + (s.sub ? '<p style="margin:2px 0 0;font-size:14px;line-height:1.45;color:#736457">' + s.sub + "</p>" : "")
+        + (s.link ? '<a href="' + s.link[1] + '" style="font-size:13px;font-weight:600;color:#B94A3F">' + s.link[0] + "</a>" : "");
+      var right = s.value ? '<td align="right" valign="middle" style="padding-left:12px;font-size:' + (s.small ? "14px;font-weight:600" : "18px;font-weight:700;letter-spacing:0.06em") + ';color:#2B211A;white-space:nowrap">' + s.value + "</td>" : "";
+      return '<tr><td style="border-top:1px solid #E4DBC9;padding:12px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
+        + welCircle(i + 1) + '<td valign="middle">' + left + "</td>" + right + "</tr></table></td></tr>";
+    }).join("") + "</table>";
+}
+// pairs: [[label, value], ...] in a soft box (Wi-Fi).
+function welBox(pairs) {
+  var pct = Math.floor(100 / pairs.length) + "%";
+  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#F5EEDF" style="margin-top:18px;background:#F5EEDF;border-radius:12px"><tr>'
+    + pairs.map(function (p) {
+      return '<td valign="top" width="' + pct + '" style="padding:16px 20px"><p style="margin:0;font-size:12px;color:#736457">' + p[0] + '</p><p style="margin:3px 0 0;font-size:16px;font-weight:700;color:#2B211A;word-break:break-word;overflow-wrap:anywhere">' + p[1] + "</p></td>";
+    }).join("") + "</tr></table>";
+}
+function welDetails(rows) {
+  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:12px;border:1px solid #E4DBC9;border-radius:12px"><tr><td style="padding:4px 20px">'
+    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">'
+    + rows.map(function (r, i) {
+      var bt = i ? "border-top:1px solid #E4DBC9;" : "";
+      return '<tr><td style="' + bt + 'padding:10px 0;font-size:14px;color:#736457">' + r[0] + '</td><td align="right" style="' + bt + 'padding:10px 0 10px 16px;font-size:14px;font-weight:600;color:#2B211A">' + r[1] + "</td></tr>";
+    }).join("") + "</table></td></tr></table>";
+}
+function welTimeline(items) {
+  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:14px;border-bottom:1px solid #E4DBC9">'
+    + items.map(function (it, i) {
+      return '<tr><td style="border-top:1px solid #E4DBC9;padding:14px 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>' + welCircle(i + 1)
+        + '<td valign="top"><p style="margin:0;font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#736457">' + it[0] + "</p>"
+        + '<p style="margin:3px 0 0;font-size:16px;font-weight:600;color:#2B211A">' + it[1] + "</p>"
+        + '<p style="margin:3px 0 0;font-size:14px;line-height:1.5;color:#736457">' + it[2] + "</p></td></tr></table></td></tr>";
+    }).join("") + "</table>";
+}
+function welButton(label, url) {
+  return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px"><tr><td bgcolor="#B94A3F" style="background:#B94A3F;border-radius:999px">'
+    + '<a href="' + url + '" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:#FFFDF8;text-decoration:none">' + label + "</a></td></tr></table>";
+}
+// The "get the app" banner. b = {title, text, email (escaped), extra (escaped, optional), phone (image file)}.
+function welApp(b) {
+  var badge = function (url, file, alt, w) {
+    return '<a href="' + url + '" style="text-decoration:none"><img src="' + WEL_IMG + file + '" width="' + w + '" height="40" alt="' + alt + '" style="display:block;border:0;width:' + w + 'px;height:40px;color:#2B211A;font-size:13px;font-weight:600"></a>';
+  };
+  var left = '<h2 style="margin:0;font-family:' + WEL_SERIF + ';font-size:23px;line-height:1.2;font-weight:600;color:#2B211A">' + b.title + "</h2>"
+    + '<p style="margin:8px 0 0;font-size:14px;line-height:1.55;color:#54463B">' + b.text + "</p>"
+    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px"><tr>'
+    + '<td style="padding:0 8px 8px 0">' + badge(APP_IOS_URL, "badge-app-store.png", "Download on the App Store", 124) + "</td>"
+    + '<td style="padding:0 0 8px 0">' + badge(APP_ANDROID_URL, "badge-google-play.png", "Get it on Google Play", 136) + "</td></tr></table>"
+    + '<p style="margin:6px 0 0;font-size:13px;line-height:1.5;color:#54463B"><strong style="color:#2B211A">Signing in:</strong> enter ' + b.email
+    + " (the email this came to), then the 6-digit code we email you. No password." + (b.extra ? " " + b.extra : "")
+    + ' Or use the <a href="' + APP_WEB_URL + '" style="color:#B94A3F">web app</a>.</p>';
+  return welRow('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#F7E3DF" style="background:#F7E3DF;border-radius:14px"><tr>'
+    + '<td class="wel-app" valign="top" style="padding:24px 0 24px 24px">' + left + "</td>"
+    + '<td class="wel-phone" valign="bottom" width="158" style="width:158px;padding:24px 18px 0 18px"><img src="' + WEL_IMG + b.phone + '" width="140" height="210" alt="The Vanmates app" style="display:block;border:0;width:140px;height:210px"></td>'
+    + "</tr></table>", "30px 28px 0");
+}
+function welSignoff(line, why) {
+  return welRow('<p style="margin:0;font-size:15px;line-height:1.55;color:#2B211A">' + (line ? line + "<br>" : "")
+      + '<span style="font-family:' + WEL_SERIF + ';font-size:17px;color:#B94A3F;font-weight:600;font-style:italic">— The Vanmates team</span></p>', "28px 36px 0")
+    + welRow('<div style="border-top:1px solid #E4DBC9;font-size:0;line-height:0">&nbsp;</div>', "28px 36px 0")
+    + welRow('<p style="margin:0;font-size:12px;line-height:1.6;color:#736457">' + (why ? why + "<br>" : "")
+      + 'Vanmates Accommodation Inc. &middot; Vancouver, BC &middot; <a href="mailto:hello@vanmates.com" style="color:#736457">hello@vanmates.com</a></p>', "18px 36px 28px");
+}
+// w = {subject, preheader, hero:{photo,pill,eyebrow,heading,sub}, summary:[[label,big,small]], blocks:[html rows]} (all escaped).
+function renderWelcome(w) {
+  // The link markers (fillMarked) never belong in the output: values used outside htmlOf (names, building) are
+  // stripped here, like htmlOf does for template text.
+  return ('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>' + w.subject + "</title>"
+    + "<style>@media only screen and (max-width:520px){.wel-phone{display:none!important;width:0!important;max-height:0!important;overflow:hidden!important}"
+    + ".wel-app{padding:22px!important}.wel-pad{padding-left:20px!important;padding-right:20px!important}}</style></head>\n"
+    + '<body style="margin:0;padding:0;background:#FAF5ED;font-family:' + T.sans + ';color:#2B211A;-webkit-font-smoothing:antialiased">\n'
+    + preheader(w.preheader) + "\n"
+    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#FAF5ED" style="background:#FAF5ED">\n<tr><td align="center" style="padding:32px 12px">\n'
+    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" bgcolor="#FFFDF8" style="max-width:600px;width:100%;background:#FFFDF8;border:1px solid #E4DBC9;border-radius:14px;font-family:' + T.sans + '">\n'
+    + welHero(w.hero) + "\n" + welSummary(w.summary) + "\n" + w.blocks.join("\n")
+    + "\n</table>\n</td></tr>\n</table>\n</body></html>").replace(MK_RE, "");
+}
+
+var WEL_DAY3 = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+var WEL_MON3 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function welShortDate(v) {
+  var d = ymdDate(v);
+  return d ? WEL_DAY3[d.getUTCDay()] + " " + d.getUTCDate() + " " + WEL_MON3[d.getUTCMonth()] : str(v);
+}
+// "School" co-brand: roster / partner rows carry the school or agency name; contract (direct) rows never show one.
+function welSchool(a) {
+  var s = str(a && a.school);
+  if (!s || str(a.source) === "contract") return "";
+  return s === s.toLowerCase() ? s.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }) : s;
+}
+function welRoomCell(a, acc) {
+  var unit = str(a.unit), room = acc.room_label || str(a.bed);
+  var big = [unit ? "Apt " + unit : "", room && !/^room\b/i.test(room) && !unit ? "Room " + room : room].filter(Boolean).join(" · ");
+  return big ? ["Your room", big, acc.bed_type ? acc.bed_type + " bed" : ""] : null;
+}
+function welMoveCells(a, t, acc) {
+  var cells = [];
+  if (str(a.arrival_date)) cells.push(["Move-in", welShortDate(a.arrival_date), str(t.checkin_time) ? "from " + str(t.checkin_time) : ""]);
+  var room = welRoomCell(a, acc); if (room) cells.push(room);
+  if (str(a.checkout_date)) cells.push(["Move-out", welShortDate(a.checkout_date), str(t.checkout_time) ? "by " + str(t.checkout_time) : ""]);
+  return cells.map(function (c) { return [escapeHtml(c[0]), escapeHtml(c[1]), escapeHtml(c[2])]; });
+}
+function welAppText(email, extra) {
+  return ["Get the Vanmates app", "App Store: " + APP_IOS_URL, "Google Play: " + APP_ANDROID_URL,
+    "Signing in: enter " + email + " (the email this came to), then the 6-digit code we email you. No password." + (extra ? " " + extra : "")
+    + " Or use the web app: " + APP_WEB_URL, ""];
+}
+var WEL_APP_ARRIVAL = { title: "Get the app before you fly", text: "Your codes work offline at the door, and you can message us, report a repair or meet your housemates from day one." };
+
+// The arrival-instructions email in the welcome layout (every value escaped here).
+function arrivalWelcomeSpec(arrival, template, access) {
+  var a = arrival || {}, t = template || {}, acc = flattenAccess(access);
+  var p = arrivalEmailParts(a, t, access);
+  var first = firstName(a.student_name);
+  var school = welSchool(a);
+  var e = escapeHtml;
+  var steps = [];
+  if (acc.address) steps.push({ label: e(acc.address), strong: true,
+    link: ["Open in Maps", e("https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(acc.address))] });
+  if (acc.buzzer) steps.push({ label: "Buzz the front door", value: e(acc.buzzer) });
+  if (acc.house_code) steps.push({ label: "Building door code", value: e(acc.house_code) });
+  var aptLabel = (str(a.unit) ? "Apartment " + str(a.unit) + " door code" : "Apartment door code") + (acc.floor ? " · floor " + acc.floor : "");
+  if (acc.unit_door_code) steps.push({ label: e(aptLabel), value: e(acc.unit_door_code) });
+  else if (acc.floor && str(a.unit)) steps.push({ label: e("Apartment " + str(a.unit) + " · floor " + acc.floor) });
+  var room = acc.room_label || str(a.bed);
+  if (t.keys_only) steps.push({ label: e("Your bedroom" + (room ? " · " + room : "")), value: e(ARR_KEYS_ONLY), small: true });
+  else if (acc.door_code) steps.push({ label: e("Your bedroom door code" + (room ? " · " + room : "")), value: e(acc.door_code) });
+
+  var getIn = welH2("Getting in") + (steps.length ? welSteps(steps) : "");
+  var wifi = [];
+  if (acc.wifi_name) wifi.push(["Wi-Fi network", e(acc.wifi_name)]);
+  if (acc.wifi_password) wifi.push(["Password", e(acc.wifi_password)]);
+  if (wifi.length) getIn += welBox(wifi);
+  else if (t.wifi_in_unit) getIn += '<p style="margin:16px 0 0;font-size:15px;line-height:1.55;color:#2B211A">The Wi-Fi name and password are posted in your apartment.</p>';
+  var notes = p.sections.filter(function (s) { return s.title === "Apartment note" || s.title === "Room note"; });
+  var other = p.sections.filter(function (s) { return notes.indexOf(s) < 0; });
+  notes.forEach(function (s) { getIn += '<p style="margin:16px 0 0;font-size:15px;line-height:1.55;color:#2B211A">' + sectionHtml(s) + "</p>"; });
+  getIn += '<p style="margin:14px 0 0;font-size:14px;line-height:1.55;color:#736457">' + e(ARR_NOTICE) + "</p>";
+
+  var blocks = [];
+  if (p.introHtml.length && str(t.intro)) blocks.push(welRow(p.introHtml.map(function (x) { return welP(x); }).join(""), "28px 36px 0"));
+  blocks.push(welRow(getIn, (blocks.length ? "16px" : "32px") + " 36px 0"));
+  blocks.push(welApp({ title: e(WEL_APP_ARRIVAL.title), text: e(WEL_APP_ARRIVAL.text), email: e(str(a.student_email)), phone: "app-phone-house.jpg" }));
+  var before = [];
+  if (p.rulesUrl) before.push(welP("Read and accept the house rules. It takes two minutes, and your housemates have done it too.", ";margin:10px 0 0") + welButton(e(ARR_CTA), e(p.rulesUrl)));
+  var links = [];
+  if (p.videoUrl) links.push('<a href="' + e(p.videoUrl) + '" style="font-weight:600;color:#B94A3F">' + e(ARR_VIDEO) + "</a>");
+  if (p.docsUrl) links.push('<a href="' + e(p.docsUrl) + '" style="font-weight:600;color:#B94A3F">Building documents</a>');
+  if (links.length) before.push('<p style="margin:14px 0 0;font-size:14px;line-height:1.6">' + links.join(" &middot; ") + "</p>");
+  if (before.length) blocks.push(welRow(welH2("Before you arrive") + before.join(""), "30px 36px 0"));
+  if (other.length) blocks.push(welRow(welH2("Good to know") + '<div style="margin-top:12px">' + other.map(function (s) { return welP(sectionHtml(s)); }).join("") + "</div>", "28px 36px 0"));
+  blocks.push(welSignoff("If anything looks wrong, just reply to this email.", school ? "You&#39;re receiving this because " + e(school) + " booked your stay with Vanmates." : ""));
+  return {
+    subject: e(p.subject),
+    preheader: e("Your check-in details for " + p.building + "."),
+    hero: { photo: "welcome-arrival.jpg", pill: school ? e("Your home with " + school) : "", eyebrow: "Arrival instructions",
+      heading: "Welcome home" + (first ? ', <span style="font-style:italic;font-weight:500">' + e(first) + "</span>" : "") + ".",
+      sub: e("Your room at " + (p.building || "Vanmates") + " is ready. Here is everything you need to get in on your own.") },
+    summary: welMoveCells(a, t, acc),
+    blocks: blocks
+  };
+}
+
 /* ---- Helpers ------------------------------------------------------------ */
 
 function escapeHtml(v) {
@@ -429,7 +643,7 @@ function arrivalEmailSpec(arrival, template, access) {
   return spec;
 }
 
-function arrivalEmailText(p) {
+function arrivalEmailText(p, email) {
   var out = ["Welcome to " + p.building, ""];
   p.intro.forEach(function (x) { out.push(x, ""); });
   p.rows.forEach(function (r) { out.push(r[0] + ": " + r[1]); });
@@ -443,6 +657,7 @@ function arrivalEmailText(p) {
   if (p.docsUrl) out.push("Building documents: " + p.docsUrl, "");
   out.push(ARR_NOTICE, "");
   if (p.rulesUrl) out.push(ARR_CTA + ": " + p.rulesUrl, "");
+  out = out.concat(welAppText(email));
   out.push("If anything looks wrong, just reply to this email.", "— The Vanmates team");
   return out.join("\n");
 }
@@ -451,7 +666,7 @@ function arrivalEmailText(p) {
 function buildArrivalEmail(arrival, template, access, opts) {
   var a = arrival || {}, o = opts || {};
   var p = arrivalEmailParts(a, template, access);
-  var html = renderEmail(arrivalEmailSpec(a, template, access));
+  var html = renderWelcome(arrivalWelcomeSpec(a, template, access));
   var base = str(o.pixelBase).replace(/\/+$/, "");
   var token = str(a.open_token);
   if (base && token) {
@@ -459,7 +674,7 @@ function buildArrivalEmail(arrival, template, access, opts) {
     var k = html.lastIndexOf("</body>");
     html = html.slice(0, k) + '<img src="' + src + '" width="1" height="1" alt="" style="display:block;border:0">\n' + html.slice(k);
   }
-  return { subject: p.subject, html: html, text: arrivalEmailText(p) };
+  return { subject: p.subject, html: html, text: arrivalEmailText(p, str(a.student_email)) };
 }
 
 /* ---- Week picker (Tue-Mon window around the weekend, labelled by its Saturday) --- */
@@ -890,13 +1105,14 @@ function bookingEmailSpec(arrival, template, access) {
   };
 }
 
-function bookingEmailText(p) {
+function bookingEmailText(p, email) {
   var out = [p.title, ""];
   p.intro.forEach(function (x) { out.push(x, ""); });
   p.rows.forEach(function (r) { out.push(r[0] + ": " + r[1]); });
   out.push("");
   p.sections.forEach(function (s) { out.push((s.title ? s.title + "\n" : "") + s.text, ""); });
   p.closing.forEach(function (c) { out.push(c, ""); });
+  out = out.concat(welAppText(email, p.kind === "booking" ? BK_APP_EXTRA : ""));
   out.push("If anything looks wrong, just reply to this email.", "— The Vanmates team");
   return out.join("\n");
 }
@@ -915,11 +1131,44 @@ function bookingTemplateWithOverrides(template, row) {
     closing: t.closing, reviewed: t.reviewed };
 }
 
+// The booking / room-change email in the welcome layout (ARR-CORE renderWelcome; every value escaped here).
+var BK_APP_EXTRA = "Your door codes appear here 7 days before move-in.";
+function bookingWelcomeSpec(arrival, template, access) {
+  var a = arrival || {}, t = template || {}, acc = flattenAccess(access), e = escapeHtml;
+  var p = bookingEmailParts(a, t, access), first = firstName(a.student_name), isBooking = p.kind === "booking";
+  var nameHtml = first ? '<span style="font-style:italic;font-weight:500">' + e(first) + "</span>" : "";
+  var blocks = [];
+  if (p.introHtml.length && str(t.intro)) blocks.push(welRow(p.introHtml.map(function (x) { return welP(x); }).join(""), "28px 36px 0"));
+  blocks.push(welApp({ title: "Your home, in the Vanmates app",
+    text: "Pay rent by card, report a repair, chat with your housemates and message us in your language.",
+    email: e(str(a.student_email)), extra: isBooking ? e(BK_APP_EXTRA) : "", phone: "app-phone-home.jpg" }));
+  var rows = [["Building", p.building], ["Address", acc.address], ["Lease type", str(a.lease_type)], ["Booking reference", str(a.booking_ref)]]
+    .filter(function (r) { return r[1]; }).map(function (r) { return [e(r[0]), e(r[1])]; });
+  if (rows.length) blocks.push(welRow(welH2(isBooking ? "Your booking" : "Your new room") + welDetails(rows), "30px 36px 0"));
+  if (isBooking) blocks.push(welRow(welH2("What happens next") + welTimeline([
+    ["Today", "Your booking is confirmed", "You&#39;re all set for now."],
+    ["Up to 7 days before move-in", "Arrival instructions", "Address, door codes and Wi-Fi, by email and in the app."],
+    [str(a.arrival_date) ? e(welShortDate(a.arrival_date)) : "Move-in day", "Move-in day reminder", "A short message with your codes at 9:00 a.m."]
+  ]), "30px 36px 0"));
+  var more = p.sections.map(function (s) { return welP(sectionHtml(s)); }).concat(p.closingHtml.map(function (x) { return welP(x); }));
+  if (more.length) blocks.push(welRow(welH2("Good to know") + '<div style="margin-top:12px">' + more.join("") + "</div>", "28px 36px 0"));
+  blocks.push(welSignoff("Questions before you arrive? Just reply to this email.", ""));
+  return {
+    subject: e(p.subject),
+    preheader: e(p.preheader),
+    hero: { photo: "welcome-booking.jpg", pill: "", eyebrow: isBooking ? "Booking confirmed" : "Room change confirmed",
+      heading: isBooking ? "Welcome to your new home" + (nameHtml ? ", " + nameHtml : "") + "." : "Your new room" + (nameHtml ? ", " + nameHtml : "") + ".",
+      sub: e(p.building ? "Your room at " + p.building + " is yours from " + (str(a.arrival_date) ? longDate(a.arrival_date) : "your move-in date") + "." : "Your room is confirmed.") },
+    summary: welMoveCells(a, {}, acc),
+    blocks: blocks
+  };
+}
+
 // -> { subject, html, text }. opts.pixelBase adds the open pixel <pixelBase>/<open_token>.gif, like the check-in email.
 function buildBookingEmail(arrival, template, access, opts) {
   var a = arrival || {}, o = opts || {};
   var p = bookingEmailParts(a, template, access);
-  var html = renderEmail(bookingEmailSpec(a, template, access));
+  var html = renderWelcome(bookingWelcomeSpec(a, template, access));
   var base = str(o.pixelBase).replace(/\/+$/, "");
   var token = str(a.open_token);
   if (base && token) {
@@ -927,7 +1176,7 @@ function buildBookingEmail(arrival, template, access, opts) {
     var k = html.lastIndexOf("</body>");
     html = html.slice(0, k) + '<img src="' + src + '" width="1" height="1" alt="" style="display:block;border:0">\n' + html.slice(k);
   }
-  return { subject: p.subject, html: html, text: bookingEmailText(p) };
+  return { subject: p.subject, html: html, text: bookingEmailText(p, str(a.student_email)) };
 }
 /* BK-CORE-END */
 /* ROOMS-CORE-START */
@@ -1249,7 +1498,8 @@ var ArrCore = {
   roomOptionLabel: roomOptionLabel, roomSaved: roomSaved, roomMissingLabel: roomMissingLabel, importIssueText: importIssueText,
   groupImportIssues: groupImportIssues, nextArrivalByRoom: nextArrivalByRoom, roomNext: roomNext, roomPreviewInput: roomPreviewInput,
   roomPick: roomPick,
-  buildBookingEmail: buildBookingEmail, bookingEmailSpec: bookingEmailSpec, bookingEmailParts: bookingEmailParts,
+  buildBookingEmail: buildBookingEmail, bookingEmailSpec: bookingEmailSpec, bookingWelcomeSpec: bookingWelcomeSpec,
+  arrivalWelcomeSpec: arrivalWelcomeSpec, renderWelcome: renderWelcome, bookingEmailParts: bookingEmailParts,
   bookingReadiness: bookingReadiness, bookingMissingLabel: bookingMissingLabel, BK_MISSING_ORDER: BK_MISSING_ORDER,
   bookingTemplateWithOverrides: bookingTemplateWithOverrides,
   fill: fill, ACCESS_FIELDS: ACCESS_FIELDS,
