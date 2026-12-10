@@ -238,18 +238,19 @@ function welP(html, extra) {
   return '<p style="margin:0 0 12px;font-size:16px;line-height:1.55;color:#2B211A' + (extra || "") + '">' + html + "</p>";
 }
 function welHero(w) {
+  // Photo is a real <img> (Gmail strips CSS/attribute background images): dark logo bar -> photo strip that
+  // fades into the dark heading panel -> curved bottom edge image. Every client shows the same thing.
   var pill = w.pill ? '<span style="display:inline-block;padding:5px 12px;border:1px solid #CFC4B4;border-radius:999px;font-size:12px;font-weight:600;color:#FFFDF8;background-color:#54463B">' + w.pill + "</span>" : "";
-  var img = WEL_IMG + w.photo;
-  return '<tr><td background="' + img + '" bgcolor="#2B211A" valign="top" style="background-color:#2B211A;background-image:url(\'' + img + '\');background-size:cover;background-position:center bottom;background-repeat:no-repeat;border-radius:14px 14px 0 0">'
-    + '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" height="380" style="height:380px">'
-    + '<tr><td valign="top" style="padding:28px 36px 0;height:40px"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
+  return '<tr><td bgcolor="#2B211A" style="background:#2B211A;padding:26px 36px 6px;border-radius:14px 14px 0 0"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>'
     + '<td><a href="https://vanmates.com/" style="text-decoration:none;color:#FFFDF8;font-family:' + WEL_SERIF + ';font-size:22px;font-weight:700">vanmates</a></td>'
     + '<td align="right">' + pill + "</td></tr></table></td></tr>"
-    + '<tr><td valign="bottom" style="padding:0 36px 60px">'
+    + '<tr><td bgcolor="#2B211A" style="background:#2B211A;font-size:0;line-height:0"><img src="' + WEL_IMG + w.photo + '" width="598" alt="" style="display:block;border:0;width:100%;max-width:598px;height:auto"></td></tr>'
+    + '<tr><td bgcolor="#2B211A" style="background:#2B211A;padding:0 36px 18px">'
     + '<p style="margin:0;font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#FAF5ED">' + w.eyebrow + "</p>"
     + '<h1 style="margin:8px 0 0;font-family:' + WEL_SERIF + ';font-size:34px;line-height:1.15;font-weight:600;color:#FFFDF8">' + w.heading + "</h1>"
     + (w.sub ? '<p style="margin:10px 0 0;font-size:16px;line-height:1.5;color:#FAF5ED">' + w.sub + "</p>" : "")
-    + "</td></tr></table></td></tr>";
+    + "</td></tr>"
+    + '<tr><td style="font-size:0;line-height:0"><img src="' + WEL_IMG + 'welcome-curve.png" width="598" alt="" style="display:block;border:0;width:100%;max-width:598px;height:auto"></td></tr>';
 }
 function welSummary(cells) {
   if (!cells.length) return "";
@@ -260,7 +261,7 @@ function welSummary(cells) {
       + '<p style="margin:4px 0 0;font-size:15px;line-height:1.35;font-weight:700;color:#2B211A">' + c[1] + "</p>"
       + (c[2] ? '<p style="margin:2px 0 0;font-size:13px;line-height:1.4;color:#736457">' + c[2] + "</p>" : "") + "</td>";
   }).join("");
-  return welRow('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#FFFDF8" style="margin-top:-36px;background:#FFFDF8;border:1px solid #E4DBC9;border-radius:12px;box-shadow:0 6px 18px rgba(43,33,26,0.10)"><tr>' + tds + "</tr></table>", "0 28px");
+  return welRow('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" bgcolor="#FFFDF8" style="position:relative;z-index:2;margin-top:-30px;background:#FFFDF8;border:1px solid #E4DBC9;border-radius:12px;box-shadow:0 6px 18px rgba(43,33,26,0.10)"><tr>' + tds + "</tr></table>", "0 28px");
 }
 function welCircle(n) {
   return '<td valign="top" width="28" style="width:28px;padding:0 14px 0 0"><div style="width:28px;height:28px;line-height:28px;border-radius:14px;background:#EFE7D4;color:#2B211A;font-size:14px;font-weight:700;text-align:center">' + n + "</div></td>";
