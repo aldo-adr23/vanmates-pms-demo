@@ -308,7 +308,10 @@
   // optional photo uploaded here (public app-events bucket, listing-amenities/). The site adds the photos to every
   // room's gallery with the amenity's icon, so people comparing rooms see what they'd have access to.
   const AMENITIES = [["gym", "Gym"], ["cowork", "Coworking / study room"], ["pool", "Pool"], ["rooftop", "Rooftop / terrace"],
-    ["lounge", "Lounge / party room"], ["laundry", "Laundry room"], ["bikes", "Bike storage"], ["parking", "Parking"], ["concierge", "Concierge / security"]];
+    ["lounge", "Lounge / party room"], ["laundry", "Laundry room"], ["bikes", "Bike storage"], ["parking", "Parking"], ["concierge", "Concierge / security"],
+    // Paola 2026-12-11: the Toronto towers have more shared spaces than the first nine.
+    ["kitchen", "Shared kitchen"], ["cafe", "Café / lobby lounge"], ["games", "Game room / arcade"], ["bowling", "Bowling"],
+    ["cinema", "Cinema / screening room"], ["pilates", "Pilates / yoga studio"], ["basketball", "Basketball court"]];
   const AMENITY_KEYS = new Set(AMENITIES.map(([k]) => k));
   const AMENITY_RE = /^https:\/\/recbwmihyinlgxnymcmc\.supabase\.co\/storage\/v1\/object\/public\/app-events\/listing-amenities\/[A-Za-z0-9._\/-]+\.(jpg|jpeg|png|webp)$/;
   function amenitiesFrom(list) {
