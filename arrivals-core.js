@@ -358,6 +358,7 @@ function welShortDate(v) {
 function welSchool(a) {
   var s = str(a && a.school);
   if (!s || str(a.source) === "contract") return "";
+  if (s.toLowerCase() === "kaplan") return "Positively Languages";   // renamed; the stored key stays "Kaplan"
   return s === s.toLowerCase() ? s.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }) : s;
 }
 function welRoomCell(a, acc) {
