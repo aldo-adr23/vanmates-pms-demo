@@ -2020,7 +2020,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-22-positively1"></script>
+<script src="pms-supabase.js?v=2026-12-23-leadfilt1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -33438,6 +33438,53 @@ function lmiSort(list, key, g){
   }).map(x => x.l);
 }
 /* LEAD-ARRIVAL-CORE-END */
+/* LEAD-FILTER-CORE-START */
+// Service + Status filters next to Sort (Sergio 2026-12-08: find leads that got N follow-ups with no reply and
+// close them as lost; see won/lost; pick one service). Pure. Follow-up counts come from lead_fu_summary()
+// (lead-fu-summary-2026-12-23.sql), one row per lead with a sequence: { sent, status, stop_reason }. No row = none sent.
+const LMF_SERVICES = [['', 'All services'], ['homestay', 'Homestay'], ['coliving', 'Co-living'], ['relocation', 'Relocation']];
+// Six automatic follow-ups (lead-mail, 2026-12-23): 1–2 sent = early, 3–5 = late, all 6 = the closing email went out.
+const LMF_STATUSES = [['', 'All statuses'], ['won', 'Won'], ['lost', 'Lost'], ['fu0', 'No follow-up sent yet'],
+  ['fu12', '1–2 follow-ups sent'], ['fu35', '3–5 follow-ups sent'],
+  ['noreply', 'All 6 follow-ups sent, no reply'], ['replied', 'Replied to a follow-up']];
+function lmfFu(row){
+  const f = row && typeof row === 'object' ? row : {};
+  const n = Number(f.sent);
+  return { sent: Number.isFinite(n) && n > 0 ? Math.floor(n) : 0, status: String(f.status || ''), stop: String(f.stop_reason || '') };
+}
+function lmfActive(f){ return !!(f && (f.svc || f.stat)); }
+function lmfClean(f){
+  f = f || {};
+  return { svc: LMF_SERVICES.some(([k]) => k && k === f.svc) ? f.svc : '', stat: LMF_STATUSES.some(([k]) => k && k === f.stat) ? f.stat : '' };
+}
+// svcOf(l) → 'homestay' | 'coliving' | 'relocation' (the page passes mlService); fuOf(l) → the lead's summary row or null.
+function lmfMatches(l, f, svcOf, fuOf){
+  if(!lmfActive(f)) return true;
+  l = l || {};
+  if(f.svc && svcOf(l) !== f.svc) return false;
+  const st = String(l.status || 'new');
+  if(!f.stat) return true;
+  if(f.stat === 'won' || f.stat === 'lost') return st === f.stat;
+  if(st === 'won' || st === 'lost') return false;
+  const fu = lmfFu(fuOf ? fuOf(l) : null);
+  if(f.stat === 'fu0') return fu.sent === 0;
+  if(f.stat === 'fu12') return fu.sent >= 1 && fu.sent <= 2;
+  if(f.stat === 'fu35') return fu.sent >= 3 && fu.sent <= 5;
+  if(f.stat === 'noreply') return fu.status === 'done';
+  if(f.stat === 'replied') return fu.status === 'stopped' && fu.stop === 'replied';
+  return true;
+}
+// This rep's won (or lost) leads, all time, newest close first. keep(l) narrows further (the page drops Japan leads).
+function lmfMyClosed(all, email, status, keep){
+  const me = String(email || '').toLowerCase();
+  if(!me) return [];
+  const ts = v => { const t = Date.parse(v || ''); return isNaN(t) ? 0 : t; };
+  const at = l => ts(l.deal && (l.deal.closed_at || l.deal.lost_at)) || ts(l.last_touched_at) || ts(l.created_at);
+  return (all || []).filter(l => l && !l.deleted_at && (!keep || keep(l)) && (l.status || '') === status
+      && String(l.claimed_by || '').toLowerCase() === me)
+    .sort((a, b) => at(b) - at(a));
+}
+/* LEAD-FILTER-CORE-END */
 /* TAYLOR-CORE-START */
 // Taylor (AI sales assistant) emails web leads from TAYLOR_EMAIL and claims the ones she works
 // (taylor-assign-2026-10-12.sql); a rep takes one over with "Take over from Taylor".
@@ -34372,6 +34419,7 @@ function renderLeadsChrome(mode){
   const arrTools = document.getElementById('leads-arr-tools');
   const noArr = mode === 'team' || mode === 'inbox';
   if(arrTools){ arrTools.style.display = noArr ? 'none' : ''; arrTools.innerHTML = noArr ? '' : leadArrToolsHtml(); }
+  if(!noArr && leadFuNeeded()) leadFuLoad();
   document.getElementById('leads-mine').style.display = mode === 'mine' ? '' : 'none';
   document.getElementById('leads-team').style.display = mode === 'team' ? '' : 'none';
   document.getElementById('leads-pp').style.display = mode === 'pp' ? '' : 'none';
@@ -34390,12 +34438,13 @@ function mlMoney(n){ return (window.__vmcSym || '$') + Math.round(Number(n) || 0
    All leads. Pure helpers: LEAD-ARRIVAL-CORE. The choice is this viewer's convenience, kept in the browser. */
 const LEAD_ARR_KEY = 'vm.leadsArrival';
 const LEAD_ARR = (() => {
-  const d = { sort: '', months: [], from: '', to: '' };
+  const d = { sort: '', months: [], from: '', to: '', svc: '', stat: '' };
   try { const v = JSON.parse(localStorage.getItem(LEAD_ARR_KEY) || 'null');
     if(v && typeof v === 'object'){
       if(LMI_SORTS.some(([k]) => k === v.sort)) d.sort = v.sort;
       if(Array.isArray(v.months)) d.months = v.months.filter(m => /^\d{4}-\d{2}$/.test(m));
       ['from', 'to'].forEach(k => { if(/^\d{4}-\d{2}-\d{2}$/.test(v[k] || '')) d[k] = v[k]; });
+      Object.assign(d, lmfClean(v));
     } } catch(_){}
   return d;
 })();
@@ -34423,7 +34472,33 @@ function mlWonSearchHtml(){
 }
 function leadArrApply(list){
   const q = mlSearchModes(leadsViewMode()) ? ML_Q : '';
-  return lmiSort((list || []).filter(l => lmiMatches(leadArrOf(l), LEAD_ARR) && mlSearchMatch(l, q)), LEAD_ARR.sort, { arr: leadArrOf, act: leadLastActivity });
+  return lmiSort((list || []).filter(l => lmiMatches(leadArrOf(l), LEAD_ARR) && lmfMatches(l, LEAD_ARR, leadSvcOf, leadFuOf) && mlSearchMatch(l, q)), LEAD_ARR.sort, { arr: leadArrOf, act: leadLastActivity });
+}
+function leadSvcOf(l){ return mlService(l, leadPayloadOf(l)); }
+// Automatic follow-up counts per lead (lead_fu_summary(), read-only RPC): fetched when a follow-up status filter
+// is picked, refreshed after 5 minutes. null = not loaded; LEAD_FU_ERR = the RPC failed (SQL not applied yet?).
+let LEAD_FU = null, LEAD_FU_AT = 0, LEAD_FU_BUSY = false, LEAD_FU_ERR = '';
+function leadFuOf(l){ return LEAD_FU ? LEAD_FU[String(l && l.id)] || null : null; }
+function leadFuNeeded(){ return /^(fu0|fu12|fu35|noreply|replied)$/.test(LEAD_ARR.stat || ''); }
+async function leadFuLoad(){
+  if(LEAD_FU_BUSY || (LEAD_FU && Date.now() - LEAD_FU_AT < 5 * 60e3) || (LEAD_FU_ERR && Date.now() - LEAD_FU_AT < 60e3)) return;
+  const sb = window.vmDb && window.vmDb.sb;
+  if(!sb) return;
+  LEAD_FU_BUSY = true;
+  try {
+    const { data, error } = await sb.rpc('lead_fu_summary');
+    if(error) throw error;
+    const m = {};
+    (data || []).forEach(r => { if(r && r.lead_id != null) m[String(r.lead_id)] = r; });
+    LEAD_FU = m; LEAD_FU_ERR = '';
+  } catch(e){
+    console.warn('[leads] lead_fu_summary failed:', e && e.message || e);
+    LEAD_FU_ERR = 'Follow-up counts unavailable';
+  } finally { LEAD_FU_AT = Date.now(); LEAD_FU_BUSY = false; }
+  if(leadFuNeeded()) renderLeads();
+}
+// Status filter set to Won or Lost: My leads lists this rep's won / lost leads of all time instead of the open sections.
+function leadArrClosedMode(){ return LEAD_ARR.stat === 'won' || LEAD_ARR.stat === 'lost' ? LEAD_ARR.stat : '';
 }
 function lmiShortMonth(day){ return new Date(day + 'T00:00:00').toLocaleString('en-US', { month: 'short', year: 'numeric' }); }
 // 📅 Move-in: Jan 9, 2027 — tinted red within 7 days, orange within 30, struck grey once passed (the status is left alone).
@@ -34445,6 +34520,11 @@ function leadArrToolsHtml(){
     : (LEAD_ARR.months.length ? LEAD_ARR.months.length + ' months + dates' : (LEAD_ARR.from ? fmtDate(LEAD_ARR.from) : '…') + ' – ' + (LEAD_ARR.to ? fmtDate(LEAD_ARR.to) : '…'));
   return `<select id="leads-arr-sort" class="form-input" aria-label="Sort leads" title="Sort leads">${LMI_SORTS.map(([k, lab]) =>
       `<option value="${k}" ${k === LEAD_ARR.sort ? 'selected' : ''}>${k ? 'Sort: ' + esc(lab) : 'Sort: default order'}</option>`).join('')}</select>
+    <select id="leads-f-svc" class="form-input ${LEAD_ARR.svc ? 'lmi-on' : ''}" aria-label="Filter by service" title="Filter by service">${LMF_SERVICES.map(([k, lab]) =>
+      `<option value="${k}" ${k === LEAD_ARR.svc ? 'selected' : ''}>${k ? 'Service: ' + esc(lab) : 'Service: all'}</option>`).join('')}</select>
+    <select id="leads-f-stat" class="form-input ${LEAD_ARR.stat ? 'lmi-on' : ''}" aria-label="Filter by status" title="Filter by status. Follow-up counts are the automatic follow-ups sent from the portal.">${LMF_STATUSES.map(([k, lab]) =>
+      `<option value="${k}" ${k === LEAD_ARR.stat ? 'selected' : ''}>${k ? 'Status: ' + esc(lab) : 'Status: all'}</option>`).join('')}</select>
+    ${leadFuNeeded() && !LEAD_FU ? `<span class="card-sub">${LEAD_FU_ERR ? esc(LEAD_FU_ERR) : 'Loading follow-ups…'}</span>` : ''}
     <span class="lmi-pick">
       <button type="button" class="btn btn-mini ${on ? 'lmi-on' : ''}" data-lmi-menu="1" aria-expanded="${LEAD_ARR_OPEN}">📅 Arrival: ${esc(label)} ▾</button>
       ${on ? `<button type="button" class="btn btn-mini" data-lmi-clear="1" aria-label="Clear arrival filter" title="Clear arrival filter">✕</button>` : ''}
@@ -34460,7 +34540,8 @@ function leadArrToolsHtml(){
 }
 // "Showing 12 of 40 · arrival filter" so a filtered list never passes for the whole pipeline.
 function leadArrNote(shown, total){
-  return lmiActive(LEAD_ARR) && shown !== total ? `<div class="card-sub lmi-note">Arrival filter: showing ${shown} of ${total}</div>` : '';
+  const on = lmiActive(LEAD_ARR) || lmfActive(LEAD_ARR);
+  return on && shown !== total ? `<div class="card-sub lmi-note">${lmfActive(LEAD_ARR) ? 'Filters' : 'Arrival filter'}: showing ${shown} of ${total}</div>` : '';
 }
 // The status pill is a dropdown for whoever may change the lead (its owner or an admin).
 // Money stages open the same dialogs as the drawer: deal (qualified / won / lost), Ruf link (payment pending).
@@ -34595,7 +34676,7 @@ function renderMyLeads(){
   const listHtml = groups.map(([key, title, all0, cls]) => {
     const arr = leadArrApply(all0);
     shownOpen += arr.length;
-    if(!arr.length && !(key === 'due' && !f && !lmiActive(LEAD_ARR))) return '';
+    if(!arr.length && !(key === 'due' && !f && !lmiActive(LEAD_ARR) && !lmfActive(LEAD_ARR))) return '';
     ML_GROUPS[key] = arr.map(l => String(l.id));
     const all = arr.length && arr.every(l => ML_SEL.has(String(l.id)));
     return `<div class="ml-sec"><label class="${cls}">${arr.length ? `<input type="checkbox" data-ml-all="${key}" ${all ? 'checked' : ''} aria-label="Select all in ${esc(title)}"> ` : ''}${title}</label><span>${arr.length}</span></div>` +
@@ -34610,7 +34691,8 @@ function renderMyLeads(){
       ${chip ? `<div class="name-sub ml-det">${chip}</div>` : ''}<div class="name-sub"><span class="lpp-days ${lppAgeClass(d)}">waiting ${d} day${d === 1 ? '' : 's'}</span>${l.pp && l.pp.amount != null ? ' · ' + esc(mlMoney(l.pp.amount)) : ''}${paid ? ' · press Won to confirm' : ''}</div></div></div>`;
   }).join('') : '';
   const closed = s ? s.recentClosed : [];
-  const closedHtml = !f && closed.length ? `<div class="ml-sec"><span>Closed in ${esc(s.label)}</span><span>${closed.length}</span></div>` + closed.map(d => `
+  // Closed deals are month numbers, not leads: hidden while a Service / Status filter is on.
+  const closedHtml = !f && !lmfActive(LEAD_ARR) && closed.length ? `<div class="ml-sec"><span>Closed in ${esc(s.label)}</span><span>${closed.length}</span></div>` + closed.map(d => `
     <div class="ml-row" data-ml-deal="${esc(d.id)}">
       <div class="ml-main"><div class="name-main">${esc(d.name || '—')}${d.leadSource === 'hugo' ? ' <span class="badge">via Hugo</span>' : ''}</div>
       <div class="name-sub">${fmtDate(d.closedAt)}${d.room ? ' · ' + esc(d.room) : ''}</div></div>
@@ -34632,6 +34714,21 @@ function renderMyLeads(){
       <button class="btn btn-mini" type="button" data-ml-bulk="lost">Mark ${ML_SEL.size} lost</button>
       <button class="btn btn-mini" type="button" data-ml-bulk="clear" aria-label="Clear selection">✕</button>
     </div>` : '';
+  const cm = leadArrClosedMode();
+  if(cm){
+    const rows = leadArrApply(lmfMyClosed(leads, email, cm, l => !leadIsJapan(l)));
+    const body = rows.map(l => {
+      const d = l.deal || {}, why = cm === 'lost' ? (SALES_LOST_REASONS.find(([k]) => k === d.lost_reason) || [])[1] || '' : '';
+      const when = cm === 'won' ? d.closed_at : d.lost_at;
+      const det = [when ? (cm === 'won' ? 'Won ' : 'Lost ') + fmtDate(when) : '', cm === 'won' ? (d.room || l.roomName || '') : why,
+        leadSvcOf(l) === 'coliving' ? 'Co-living' : leadCap(leadSvcOf(l))].filter(Boolean).map(esc).join(' · ');
+      return `<div class="ml-row" data-ml-lead="${esc(l.id)}"><div class="ml-main"><div class="name-main">${esc(l.name || '—')}</div><div class="name-sub">${det}</div></div></div>`;
+    }).join('');
+    box.innerHTML = viewing + `<div class="ml-head">${soldCard}${pipeCard}</div>` +
+      `<div class="card card-pad"><div class="ml-sec"><span>${cm === 'won' ? 'Won' : 'Lost'} · all time</span><span>${rows.length}</span></div>` +
+      (body || `<div class="card-sub" style="padding:8px 2px">No ${cm} leads match these filters.</div>`) + `</div>`;
+    return;
+  }
   box.innerHTML = viewing + `<div class="ml-head">${soldCard}${pipeCard}</div>` +
     `<div class="card card-pad">${leadArrNote(shownOpen, open)}${open ? (ML_Q.trim() && !shownOpen ? `<div class="card-sub">No open leads match “${esc(ML_Q.trim())}”.</div>` : listHtml) : '<div class="card-sub">No open leads. Claim one from <b>All leads</b>.</div>'}${fuHtml}${lppHtml}${closedHtml}${lostHtml}${mlWonSearchHtml()}</div>` + bulk;
 }
@@ -36590,15 +36687,19 @@ const LEAD_MAIL_STOP_REASONS = { replied: 'the lead replied', manual: 'stopped b
   lead_won: 'the lead was won', lead_lost: 'the lead was lost', reassigned: 'the lead changed hands',
   gmail_disconnected: 'Gmail was disconnected', lead_deleted: 'the lead was deleted', rep_removed: 'the rep left the team',
   thread_deleted: 'the email was deleted in Gmail', google_unavailable: 'Google kept failing', send_failed: 'Gmail kept refusing to send', error: 'sending kept failing' };
+// Automatic follow-ups per sequence and the default gap before each (days after the previous email). Must match
+// vanmates-lead-mail MAX_STEP / DEFAULT_TEMPLATES: six since 2026-12-23 (Sergio: days 2, 3, 5, 7, 9, 12; the 6th closes).
+const LEAD_MAIL_FU_STEPS = 6;
+const LEAD_MAIL_FU_GAPS = [2, 1, 2, 2, 2, 3];
 // What the follow-up strip says for a lead's sequence row (or null).
 function leadMailFollowupState(fu){
   if(!fu) return { kind: 'none' };
-  if(fu.status === 'done') return { kind: 'done', text: 'All 3 automatic follow-ups were sent.' };
-  if(fu.status === 'stopped') return { kind: 'stopped', canResume: ['manual', 'off'].includes(fu.stop_reason) && fu.step <= 3,
+  if(fu.status === 'done') return { kind: 'done', text: 'All ' + LEAD_MAIL_FU_STEPS + ' automatic follow-ups were sent.' };
+  if(fu.status === 'stopped') return { kind: 'stopped', canResume: ['manual', 'off'].includes(fu.stop_reason) && fu.step <= LEAD_MAIL_FU_STEPS,
     text: 'Automatic follow-ups stopped: ' + (LEAD_MAIL_STOP_REASONS[fu.stop_reason] || fu.stop_reason || 'stopped') + '.' };
   return { kind: 'active', step: fu.step, at: fu.next_at };
 }
-// Follow-up frequency choices ('' = the template gaps, 2 / 3 / 5 days).
+// Follow-up frequency choices ('' = the template gaps, 2 / 1 / 2 / 2 / 2 / 3 days).
 const LEAD_MAIL_GAPS = [['', 'Standard (2, 3, then 5 days)'], ['3', 'Every 3 days'], ['7', 'Every week'], ['14', 'Every 2 weeks'], ['30', 'Every month']];
 // "starts Fri, Jan 15, 2027 · every 2 weeks" for a sequence (or a schedule being chosen).
 function leadMailScheduleText(sch){
@@ -36818,13 +36919,13 @@ function leadMailFollowupHtml(l, me){
   }
   if(LEAD_MAIL.editFollow){
     return `<div class="lm-strip lm-strip-on" style="display:block">
-      <div class="lm-strip-head">${LM_ICON.clock}<b>Edit follow-up ${esc(st.step)} of 3</b><span class="lm-dim">· ${esc(leadMailWhen(st.at, true))} · only for this lead</span></div>
+      <div class="lm-strip-head">${LM_ICON.clock}<b>Edit follow-up ${esc(st.step)} of ${LEAD_MAIL_FU_STEPS}</b><span class="lm-dim">· ${esc(leadMailWhen(st.at, true))} · only for this lead</span></div>
       <textarea class="form-input lm-input" id="lm-fu-text" rows="3" maxlength="4000">${esc(text)}</textarea>
       <div class="lm-row-end"><button class="btn btn-ghost btn-mini" type="button" id="lm-fu-cancel">Cancel</button><button class="btn btn-primary btn-mini" type="button" id="lm-fu-save">Save</button></div>
     </div>`;
   }
   return `<div class="lm-strip lm-strip-on">
-    ${LM_ICON.clock}<div style="flex:1;min-width:0"><b>Follow-up ${esc(st.step)} of 3</b> <span class="lm-dim">· ${esc(leadMailWhen(st.at, true))} if no reply${leadMailScheduleText(LEAD_MAIL.followup) ? ' · ' + esc(leadMailScheduleText(LEAD_MAIL.followup)) : ''} ·</span>
+    ${LM_ICON.clock}<div style="flex:1;min-width:0"><b>Follow-up ${esc(st.step)} of ${LEAD_MAIL_FU_STEPS}</b> <span class="lm-dim">· ${esc(leadMailWhen(st.at, true))} if no reply${leadMailScheduleText(LEAD_MAIL.followup) ? ' · ' + esc(leadMailScheduleText(LEAD_MAIL.followup)) : ''} ·</span>
       ${owner ? `<select class="lm-lang" id="lm-fu-lang" aria-label="Follow-up language">${Object.entries(LEAD_MAIL_LANGS).map(([k, v]) => `<option value="${k}" ${k === fuLang ? 'selected' : ''}>${v}</option>`).join('')}</select>` : `<span class="lm-dim">${esc(LEAD_MAIL_LANGS[fuLang] || fuLang)}</span>`}
       <div class="lm-preview" id="lm-fu-preview">${leadMailFollowPreviewHtml(l)}</div></div>
     ${owner ? `<span class="lm-strip-actions"><button type="button" class="lm-link" id="lm-fu-sched">Schedule</button><button type="button" class="lm-link" id="lm-fu-edit">Edit</button><button type="button" class="lm-link" data-lm-fu="skip">Skip</button><button type="button" class="lm-link" data-lm-fu="stop">Stop</button></span>` : ''}
@@ -36840,12 +36941,12 @@ function leadMailKeepTemplateDrafts(){
 function leadMailTemplatesHtml(){
   const lang = LEAD_MAIL.tplLang || 'en', drafts = LEAD_MAIL.tplDrafts || {};
   const all = LEAD_MAIL.templates || [];
-  const row = (lg, step) => all.find(t => (t.lang || 'en') === lg && t.step === step) || { lang: lg, step, delay_days: [2, 3, 5][step - 1], body: '' };
+  const row = (lg, step) => all.find(t => (t.lang || 'en') === lg && t.step === step) || { lang: lg, step, delay_days: LEAD_MAIL_FU_GAPS[step - 1], body: '' };
   const tabs = Object.entries(LEAD_MAIL_LANGS).map(([k, v]) => `<button type="button" class="lm-tab ${k === lang ? 'on' : ''}" data-lm-tpl-lang="${k}">${v}</button>`).join('');
   return `<div class="lm-strip lm-strip-on" style="display:block">
     <div class="lm-strip-head">${LM_ICON.clock}<b>Follow-up templates</b><span class="lm-dim">· for everyone · each email starts with the greeting in its language (“Hi Ana,” · “Hola Ana,” · “Ana様”) and ends with the rep's name</span></div>
     <div class="lm-tabs">${tabs}</div>
-    ${[1, 2, 3].map(step => { const x = row(lang, step); const days = drafts['days:' + step] != null ? drafts['days:' + step] : row('en', step).delay_days; const body = drafts[lang + ':' + step] != null ? drafts[lang + ':' + step] : x.body;
+    ${LEAD_MAIL_FU_GAPS.map((_, i) => i + 1).map(step => { const x = row(lang, step); const days = drafts['days:' + step] != null ? drafts['days:' + step] : row('en', step).delay_days; const body = drafts[lang + ':' + step] != null ? drafts[lang + ':' + step] : x.body;
       return `<div style="margin-top:8px"><label class="lm-dim" style="display:flex;gap:6px;align-items:center">Follow-up ${step}: send
       <input class="form-input" type="number" min="1" max="30" value="${esc(days)}" data-lm-tpl-days="${step}" style="width:64px;padding:4px 6px"> days after the previous email <span class="lm-dim">(same for every language)</span></label>
       <textarea class="form-input lm-input" rows="2" maxlength="4000" data-lm-tpl-body="${step}">${esc(body)}</textarea></div>`; }).join('')}
@@ -37185,11 +37286,11 @@ async function leadMailSaveTemplates(l){
   leadMailKeepTemplateDrafts();
   const drafts = LEAD_MAIL.tplDrafts || {}, all = LEAD_MAIL.templates || [];
   const templates = [];
-  Object.keys(LEAD_MAIL_LANGS).forEach(lang => [1, 2, 3].forEach(step => {
+  Object.keys(LEAD_MAIL_LANGS).forEach(lang => LEAD_MAIL_FU_GAPS.map((_, i) => i + 1).forEach(step => {
     const cur = all.find(t => (t.lang || 'en') === lang && t.step === step) || {};
     const en = all.find(t => (t.lang || 'en') === 'en' && t.step === step) || {};
     templates.push({ lang, step,
-      delay_days: Number(drafts['days:' + step] != null ? drafts['days:' + step] : (en.delay_days || [2, 3, 5][step - 1])),
+      delay_days: Number(drafts['days:' + step] != null ? drafts['days:' + step] : (en.delay_days || LEAD_MAIL_FU_GAPS[step - 1])),
       body: String(drafts[lang + ':' + step] != null ? drafts[lang + ':' + step] : (cur.body || '')).trim() });
   }));
   const r = await leadMailCall('POST', '/api/followup-templates', { templates });
@@ -37645,6 +37746,10 @@ document.getElementById('leads-filter-status')&& document.getElementById('leads-
   });
   sec.addEventListener('change', e => {
     if(e.target.id === 'leads-arr-sort'){ LEAD_ARR.sort = e.target.value; leadArrSave(); renderLeads(); return; }
+    if(e.target.id === 'leads-f-svc' || e.target.id === 'leads-f-stat'){
+      Object.assign(LEAD_ARR, lmfClean(Object.assign({ svc: LEAD_ARR.svc, stat: LEAD_ARR.stat }, e.target.id === 'leads-f-svc' ? { svc: e.target.value } : { stat: e.target.value })));
+      leadArrSave(); renderLeads(); return;
+    }
     const mo = e.target.closest('[data-lmi-month]');
     if(mo){ const k = mo.dataset.lmiMonth; LEAD_ARR.months = LEAD_ARR.months.filter(m => m !== k).concat(mo.checked ? [k] : []).sort(); leadArrSave(); renderLeads(); return; }
     const rg = e.target.closest('[data-lmi-range]');
@@ -48845,8 +48950,8 @@ document.addEventListener("submit", (ev) => {
 <script src="room-changes.js?v=2026-11-06-autoall2"></script>
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
-<script src="ap.js?v=2026-12-22-positively1"></script>
-<script src="properties.js?v=2026-12-22-positively1"></script>
+<script src="ap.js?v=2026-12-23-leadfilt1"></script>
+<script src="properties.js?v=2026-12-23-leadfilt1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-12-04-evux2"></script>
