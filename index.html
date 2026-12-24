@@ -2020,7 +2020,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-23-leadfilt1"></script>
+<script src="pms-supabase.js?v=2026-12-23-roomupd1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -36718,6 +36718,38 @@ function leadMailScheduleBody(mode, date, gap){
   const g = gap ? Number(gap) : null;
   return start || g ? { start_at: start, gap_days: g } : null;
 }
+// Room updates (Sergio 2026-12-18 #7): vanmates-lead-mail emails a co-living lead fresh rooms for their city and
+// move-in date every 1-4 weeks (lead_room_updates, src/roomupdates.ts). The Worker returns the row and whether the lead
+// qualifies ({ ok, reason }) with the thread; the drawer shows one control.
+const LEAD_MAIL_RU_OPTIONS = [['0', 'Off'], ['1', 'Every week'], ['2', 'Every 2 weeks'], ['3', 'Every 3 weeks'], ['4', 'Every 4 weeks']];
+const LEAD_MAIL_RU_REASONS = { off: 'turned off', unsubscribed: 'the lead unsubscribed', replied: 'the lead replied',
+  lead_won: 'the lead was won', lead_lost: 'the lead was lost', lead_deleted: 'the lead was deleted',
+  move_in_soon: 'the move-in is less than 2 weeks away', enquiry_old: 'the enquiry is over 6 months old (anti-spam law)',
+  city: 'no online rooms for this city', not_coliving: 'not a co-living lead', not_canada: 'not a Canada lead', no_move_in: 'no usable move-in date',
+  no_email: 'no email address', gmail_disconnected: 'Gmail was disconnected', rep_removed: 'the rep left the team',
+  send_failed: 'Gmail kept refusing to send', rooms_failed: 'the room search kept failing', google_unavailable: 'Google kept failing', error: 'sending kept failing' };
+// What the strip shows. el = the Worker's eligibility (null when unknown). Unsubscribed leads can't be turned back on (CASL).
+function leadMailRoomUpdatesState(ru, el){
+  const eligible = !!(el && el.ok);
+  const reason = ru && ru.stop_reason ? (LEAD_MAIL_RU_REASONS[ru.stop_reason] || ru.stop_reason) : '';
+  if(ru && ru.status === 'active'){
+    return { show: true, kind: 'active', canSet: true, every: String(ru.every_weeks), nextAt: ru.next_at || null, sent: ru.sent || 0, auto: ru.set_by === 'auto', reason: '' };
+  }
+  if(!eligible){
+    return ru && ru.stop_reason && ru.stop_reason !== 'off'
+      ? { show: true, kind: 'stopped', canSet: false, every: '0', sent: ru.sent || 0, reason }
+      : { show: false };
+  }
+  if(ru && ru.stop_reason && ru.stop_reason !== 'off'){
+    return { show: true, kind: 'stopped', canSet: ru.stop_reason !== 'unsubscribed', every: '0', sent: ru.sent || 0, reason };
+  }
+  return { show: true, kind: 'off', canSet: true, every: '0', sent: (ru && ru.sent) || 0, reason: '' };
+}
+Object.assign(LEAD_MAIL_ERRORS, {
+  not_eligible: "This lead can't get room updates (co-living in Vancouver or Toronto, a move-in date more than 2 weeks away, and an enquiry from the last 6 months).",
+  bad_every_weeks: 'Pick how often to send room updates.',
+  owner_not_found: "The lead's owner isn't on the team any more.",
+});
 /* LEAD-MAIL-CORE-END */
 
 const LEAD_MAIL = {
@@ -36726,6 +36758,7 @@ const LEAD_MAIL = {
   newMode: false, autoFollow: true, editFollow: false, editTemplates: false, loading: false, lang: 'en', tplLang: 'en',
   taylorOpen: false, taylorBusy: false, taylorAsk: '', prevDraft: null, prevSubject: null, taylorRooms: false,
   schedMode: 'after', schedDate: '', schedGap: '', editSchedule: false,
+  roomUpdates: null, roomUpdatesEl: null,
 };
 // The Worker acts as the signed-in user, so "view as" must not change who the
 // drawer says the email comes from.
@@ -36806,6 +36839,8 @@ async function leadMailLoadHistory(l){
   LEAD_MAIL.needsRead = r.ok ? (r.body.needs_read || []) : [];
   LEAD_MAIL.followup = r.ok ? (r.body.followup || null) : null;
   LEAD_MAIL.templates = r.ok ? (r.body.templates || []) : [];
+  LEAD_MAIL.roomUpdates = r.ok ? (r.body.room_updates || null) : null;
+  LEAD_MAIL.roomUpdatesEl = r.ok ? (r.body.room_updates_eligibility || null) : null;
   const last = LEAD_MAIL.history.filter(m => m.dir !== 'other').pop();
   if(last && l){
     const waiting = last.dir === 'in';
@@ -36930,6 +36965,21 @@ function leadMailFollowupHtml(l, me){
       <div class="lm-preview" id="lm-fu-preview">${leadMailFollowPreviewHtml(l)}</div></div>
     ${owner ? `<span class="lm-strip-actions"><button type="button" class="lm-link" id="lm-fu-sched">Schedule</button><button type="button" class="lm-link" id="lm-fu-edit">Edit</button><button type="button" class="lm-link" data-lm-fu="skip">Skip</button><button type="button" class="lm-link" data-lm-fu="stop">Stop</button></span>` : ''}
   </div>${tplLink ? `<div style="text-align:right;margin-top:-4px">${tplLink}</div>` : ''}`;
+}
+
+// The "Room updates" strip under the follow-ups (owner or admin can change it).
+function leadMailRoomUpdatesHtml(l, me){
+  const st = leadMailRoomUpdatesState(LEAD_MAIL.roomUpdates, LEAD_MAIL.roomUpdatesEl);
+  if(!st.show) return '';
+  const owner = leadMailViewer().role === 'admin' || String(l.claimed_by || '').toLowerCase() === me;
+  const sent = st.sent ? ` · ${st.sent} sent` : '';
+  const text = st.kind === 'active'
+    ? `next ${leadMailWhen(st.nextAt, true)}${sent}${st.auto ? ' · turned on automatically after the follow-ups' : ''}`
+    : st.kind === 'stopped' ? `stopped: ${st.reason}${sent}`
+    : 'emails fresh rooms for their city and move-in date';
+  const sel = owner && st.canSet
+    ? `<select class="lm-lang" id="lm-ru-every" aria-label="Room updates">${LEAD_MAIL_RU_OPTIONS.map(([v, t]) => `<option value="${v}" ${v === st.every ? 'selected' : ''}>${t}</option>`).join('')}</select>` : '';
+  return `<div class="lm-strip ${st.kind === 'active' ? 'lm-strip-on' : 'lm-strip-quiet'}" id="lm-ru">${LM_ICON.clock}<div style="flex:1;min-width:0"><b>Room updates</b> <span class="lm-dim">· ${esc(text)}</span></div>${sel}</div>`;
 }
 
 // The template editor edits one language at a time; drafts of the others are kept until Save.
@@ -37123,7 +37173,7 @@ function leadMailRender(l, opts){
   const prevScroll = (document.getElementById('lm-thread') || {}).scrollTop;
   box.innerHTML = `<div class="lm-card">
     ${head(`${leadMailHasJapanese(l) ? `<label class="lm-link lm-en" title="Show Japanese emails in English (the original stays one click away)"><input type="checkbox" id="lm-en" ${leadMailEnglishOn() ? 'checked' : ''}>English</label>` : ''}${from}${gmailLink}<details class="lm-more"><summary aria-label="More">⋯</summary><div><button type="button" class="lm-link" id="lead-mail-disconnect">Disconnect Gmail</button></div></details>`)}
-    ${banner}${claimNote}${leadMailFollowupHtml(l, me)}
+    ${banner}${claimNote}${leadMailFollowupHtml(l, me)}${leadMailRoomUpdatesHtml(l, me)}
     <div class="lm-thread" id="lm-thread">${leadMailThreadHtml(me)}</div>
     ${leadMailComposerHtml(l, me)}
   </div>`;
@@ -37148,6 +37198,16 @@ function leadMailWire(l){
   on('lm-tpl-cancel', () => { LEAD_MAIL.editTemplates = false; LEAD_MAIL.tplDrafts = {}; leadMailRender(l); });
   on('lm-tpl-save', () => leadMailSaveTemplates(l));
   document.querySelectorAll('[data-lm-fu]').forEach(b => b.addEventListener('click', () => leadMailFollowup(l, b.getAttribute('data-lm-fu'))));
+  const ruSel = document.getElementById('lm-ru-every');
+  if(ruSel) ruSel.addEventListener('change', async () => {
+    ruSel.disabled = true;
+    const r = await leadMailCall('POST', '/api/leads/room-updates', { lead_id: l.id, every_weeks: Number(ruSel.value) });
+    if(!r.ok){ showToast(leadMailErrorText(r.body && r.body.error)); ruSel.disabled = false; leadMailRender(l); return; }
+    LEAD_MAIL.roomUpdates = r.body.room_updates || null;
+    LEAD_MAIL.roomUpdatesEl = r.body.room_updates_eligibility || LEAD_MAIL.roomUpdatesEl;
+    showToast(ruSel.value === '0' ? 'Room updates off' : 'Room updates on');
+    leadMailRender(l);
+  });
   document.querySelectorAll('[data-lm-rm]').forEach(b => b.addEventListener('click', () => {
     const f = LEAD_MAIL.files.splice(Number(b.getAttribute('data-lm-rm')), 1)[0];
     if(f && f.thumb) URL.revokeObjectURL(f.thumb);
@@ -48950,8 +49010,8 @@ document.addEventListener("submit", (ev) => {
 <script src="room-changes.js?v=2026-11-06-autoall2"></script>
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
-<script src="ap.js?v=2026-12-23-leadfilt1"></script>
-<script src="properties.js?v=2026-12-23-leadfilt1"></script>
+<script src="ap.js?v=2026-12-23-roomupd1"></script>
+<script src="properties.js?v=2026-12-23-roomupd1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-12-04-evux2"></script>
