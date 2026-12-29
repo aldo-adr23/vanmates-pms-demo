@@ -2020,7 +2020,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-23-roomupd1"></script>
+<script src="pms-supabase.js?v=2026-12-28-jpsort1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -3049,10 +3049,16 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
           <option value="waiting">Waiting (nudged recently)</option>
           <option value="cold">Cold (3 nudges, no reply)</option>
         </select>
-        <select id="jleads-sort" class="form-input" style="max-width:170px" title="Waiting-for-staff customers always stay on top">
+        <select id="jleads-sort" class="form-input" style="max-width:230px" title="Newest, tier and latest activity keep new replies and waiting-for-staff customers on top. The other sorts order the whole list.">
           <option value="">Sort: newest first</option>
           <option value="tier">Sort: tier (hot first)</option>
           <option value="activity">Sort: latest activity</option>
+          <option value="move_asc">Sort: move-in, soonest first</option>
+          <option value="move_desc">Sort: move-in, latest first</option>
+          <option value="budget_asc">Sort: budget, low to high</option>
+          <option value="budget_desc">Sort: budget, high to low</option>
+          <option value="city">Sort: city, A to Z</option>
+          <option value="status">Sort: status</option>
         </select>
       </div>
 
@@ -33701,6 +33707,40 @@ function jleadMoveIn(l){
   return String((l && l.moveIn) || p.moveInDate || p.move_in || '').trim();
 }
 
+// Column sorts (move-in, budget, city, status). They order the whole list, with nothing pinned on top;
+// leads whose value is blank or unreadable always go last, whichever way the sort runs.
+const JLEAD_COLUMN_SORTS = ['move_asc','move_desc','budget_asc','budget_desc','city','status'];
+const JLEAD_STATUS_ORDER = ['new','contacted','qualified','follow_up','payment_pending','won','lost'];
+function jleadMoveInDay(l){
+  const s = jleadMoveIn(l).normalize('NFKC'), m = s.match(/(\d{4})\s*年\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?/);
+  const d = lmiParse(m ? [m[1], m[2].padStart(2, '0')].concat(m[3] ? [m[3].padStart(2, '0')] : []).join('-') : s);
+  return d ? d.day : null;
+}
+// First amount of 100 or more in what the customer typed ("$1,200 - $1,500" → 1200). Yen can't be compared with CAD → null.
+function jleadBudgetNum(l){
+  const s = jleadBudget(l).normalize('NFKC').toLowerCase();
+  if(/[万円¥]|yen|jpy/.test(s)) return null;
+  for(const m of s.replace(/(\d),(?=\d{3})/g, '$1').matchAll(/(\d+(?:\.\d+)?)\s*(k\b)?/g)){
+    const n = Number(m[1]) * (m[2] ? 1000 : 1);
+    if(n >= 100) return n;
+  }
+  return null;
+}
+function jleadColumnSort(list, key){
+  const val = l => {
+    if(key === 'move_asc' || key === 'move_desc') return jleadMoveInDay(l);
+    if(key === 'budget_asc' || key === 'budget_desc') return jleadBudgetNum(l);
+    if(key === 'city') return String((l && l.city) || '').trim().toLowerCase() || null;
+    const i = JLEAD_STATUS_ORDER.indexOf((l && l.status) || 'new'); return i < 0 ? null : i;
+  };
+  const dir = /_desc$/.test(key) ? -1 : 1;
+  return list.map(l => ({ l, v: val(l) })).sort((a, b) => {
+    if((a.v == null) !== (b.v == null)) return a.v == null ? 1 : -1;
+    if(a.v != null && a.v !== b.v) return (a.v < b.v ? -1 : 1) * dir;
+    return String(b.l.created_at || '').localeCompare(String(a.l.created_at || ''));
+  }).map(x => x.l);
+}
+
 function jleadMatches(l, f){
   const ch = (f && f.channel) || '';
   if(ch && jleadChannel(l) !== ch) return false;
@@ -33952,6 +33992,7 @@ function selectJLeads(all, filters, statusMatch, now, custIdx){
     .filter(l => jleadMatches(l, filters))
     .filter(l => !stage || jleadStage(l, custIdx) === stage)
     .filter(l => !fu || fu === 'cs' || (fu === 'handoff' ? jleadHandoff(l).waiting : fu === 'reply' ? reply(l).state !== 'none' : fu === 'active' ? jleadActiveToday(l, t) : jleadFollowUp(l, t).state === fu));
+  if(JLEAD_COLUMN_SORTS.indexOf(filters && filters.sort) >= 0) return jleadColumnSort(list, filters.sort);
   if(fu === 'due') return list.sort((a,b) => jleadFollowUp(a, t).dueAt - jleadFollowUp(b, t).dueAt);
   // Unread replies, then customers waiting for a human (longest-waiting first),
   // then opened-but-unanswered replies are pinned on top in every sort. 'tier' then puts prospects before existing customers (a hot
@@ -37838,7 +37879,10 @@ document.getElementById('jleads-filter-followup')&& document.getElementById('jle
 (function(){
   const el = document.getElementById('jleads-sort'); if(!el) return;
   try { const v = localStorage.getItem('jleads.sort'); if(v === 'tier' || v === 'activity'){ JLEAD_FILTERS.sort = v; el.value = v; } } catch(_){}
-  el.addEventListener('change', e => { JLEAD_FILTERS.sort = e.target.value; try { localStorage.setItem('jleads.sort', e.target.value); } catch(_){} renderJLeads(); });
+  el.addEventListener('change', e => { JLEAD_FILTERS.sort = e.target.value;
+    // Column sorts last until the page is reloaded: they unpin customers waiting for staff, so each day starts pinned.
+    if(JLEAD_COLUMN_SORTS.indexOf(e.target.value) < 0) try { localStorage.setItem('jleads.sort', e.target.value); } catch(_){}
+    renderJLeads(); });
 })();
 document.getElementById('lead-modal-close')   && document.getElementById('lead-modal-close').addEventListener('click', closeLeadModal);
 document.getElementById('lead-save-btn')      && document.getElementById('lead-save-btn').addEventListener('click', saveLead);
@@ -49010,8 +49054,8 @@ document.addEventListener("submit", (ev) => {
 <script src="room-changes.js?v=2026-11-06-autoall2"></script>
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
-<script src="ap.js?v=2026-12-23-roomupd1"></script>
-<script src="properties.js?v=2026-12-23-roomupd1"></script>
+<script src="ap.js?v=2026-12-28-jpsort1"></script>
+<script src="properties.js?v=2026-12-28-jpsort1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-12-04-evux2"></script>
