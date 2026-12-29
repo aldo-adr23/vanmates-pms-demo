@@ -1838,6 +1838,11 @@
 .ml-sec{margin:16px 0 4px;display:flex;justify-content:space-between;font-weight:600;border-bottom:1px solid var(--line,#E4DBC9);padding-bottom:4px}
 .ml-row{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px dashed var(--line,#E4DBC9);cursor:pointer}
 .ml-row .ml-main{flex:1;min-width:0}
+.jfu-row{padding:12px 2px;border-bottom:1px dashed var(--line,#E4DBC9)}
+.jfu-row textarea{width:100%;min-height:96px;margin:8px 0;line-height:1.55;resize:vertical}
+.jfu-list{max-height:640px;overflow-y:auto}
+.jfu-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.jfu-left summary{cursor:pointer;padding:10px 2px;color:var(--muted,#7A6E5E)}
 .taylor-chip{padding:2px 8px;font-size:11px;font-weight:600;vertical-align:middle}
 .taylor-box{padding:10px 14px;border:1px solid var(--line, #E4DBC9);background:var(--cream-2);border-radius:10px}
 .taylor-box.taylor-ready{border-color:#B94A3F55;background:#B94A3F0d}
@@ -2020,7 +2025,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-28-jpsort1"></script>
+<script src="pms-supabase.js?v=2026-12-28-jpfollow1"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -3039,6 +3044,9 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
           <option value="won">Won</option>
           <option value="lost">Lost</option>
         </select>
+        <select id="jleads-filter-arrival" class="form-input" style="max-width:190px" aria-label="Arrival month"><option value="">Any arrival</option></select>
+        <select id="jleads-filter-budget" class="form-input" style="max-width:190px" aria-label="Monthly budget"><option value="">Any budget</option></select>
+        <select id="jleads-filter-city" class="form-input" style="max-width:190px" aria-label="City"><option value="">All cities</option></select>
         <select id="jleads-filter-followup" class="form-input" style="max-width:210px">
           <option value="">All follow-ups</option>
           <option value="reply">New replies (customer wrote back)</option>
@@ -3046,8 +3054,8 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
           <option value="handoff">Waiting for staff (Maya handed off)</option>
           <option value="cs">With Customer Service (transferred)</option>
           <option value="due">Follow up today</option>
-          <option value="waiting">Waiting (nudged recently)</option>
-          <option value="cold">Cold (3 nudges, no reply)</option>
+          <option value="waiting">Waiting (not due yet)</option>
+          <option value="cold">No reply after follow-ups (suggested Lost)</option>
         </select>
         <select id="jleads-sort" class="form-input" style="max-width:230px" title="Newest, tier and latest activity keep new replies and waiting-for-staff customers on top. The other sorts order the whole list.">
           <option value="">Sort: newest first</option>
@@ -3061,6 +3069,8 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
           <option value="status">Sort: status</option>
         </select>
       </div>
+
+      <div id="jleads-review"></div>
 
       <div class="card">
         <div class="card-head" style="justify-content:space-between;padding:14px 18px">
@@ -33741,7 +33751,25 @@ function jleadColumnSort(list, key){
   }).map(x => x.l);
 }
 
+// Arrival, budget and city filters. Leads without a readable value only show under 'none'.
+const JLEAD_BUDGETS = [['lt1000', 'Under $1,000', 0, 1000], ['1000', '$1,000 to $1,499', 1000, 1500], ['1500', '$1,500 to $1,999', 1500, 2000], ['2000', '$2,000 and up', 2000, Infinity]];
+const JLEAD_CITIES = [['Vancouver', /vancouver|バンクーバー/], ['Toronto', /toronto|トロント/], ['Montreal', /montr[eé]al|モントリオール/], ['Calgary', /calgary|カルガリー/], ['Victoria', /victoria|ビクトリア/]];
+function jleadCityKey(l){
+  const s = String((l && l.city) || '').normalize('NFKC').trim(), low = s.toLowerCase();
+  if(!s) return 'none';
+  const hit = JLEAD_CITIES.filter(c => c[1].test(low));
+  return hit.length === 1 ? hit[0][0] : s;
+}
+function jleadBudgetKey(l){
+  const n = jleadBudgetNum(l);
+  return n == null ? 'none' : JLEAD_BUDGETS.find(b => n >= b[2] && n < b[3])[0];
+}
+function jleadArrivalKey(l){ const d = jleadMoveInDay(l); return d ? d.slice(0, 7) : 'none'; }
+
 function jleadMatches(l, f){
+  if(f && f.arrival && jleadArrivalKey(l) !== f.arrival) return false;
+  if(f && f.budget && jleadBudgetKey(l) !== f.budget) return false;
+  if(f && f.city && jleadCityKey(l) !== f.city) return false;
   const ch = (f && f.channel) || '';
   if(ch && jleadChannel(l) !== ch) return false;
   const tier = (f && f.tier) || '';
@@ -33758,14 +33786,17 @@ function jleadMatches(l, f){
   return true;
 }
 
-// Follow-up cadence for LINE leads that went quiet. Counted from the customer's
-// last LINE message (`lastMessageAt`, stamped hourly by n8n from Maya's inbox),
-// not from when the lead was created: a prospect still chatting is not quiet.
-// Nudges logged since that message decide the step — day 2, day 7, day 21 —
-// and after three unanswered nudges the lead is 'cold'. A new message from the
-// customer restarts the cadence because earlier nudges no longer count.
-const JLEAD_FOLLOWUP_GAPS_DAYS = [2, 5, 14];
-const JLEAD_FOLLOWUP_TIERS = ['hot','qualified'];
+// Follow-up cadence for LINE leads that went quiet (Nae, 2026-12-28). Counted from the customer's
+// last LINE message (`lastMessageAt`, stamped by n8n from Maya's inbox), or from the last time staff
+// answered them, not from when the lead was created. 3 quiet days → 1st follow-up, 3 more → 2nd,
+// 3 more → 'cold': suggested as Lost, never marked on its own. Someone arriving more than 60 days
+// away is not cold: they wait and get one check-in 60 days before arrival. A new message from the
+// customer restarts everything, because earlier follow-ups no longer count.
+// Same rules in n8n/jleads-followups/core.js (it writes the drafts): keep equal, test/jleads-followups.test.js compares them.
+const JLEAD_FOLLOWUP_GAPS_DAYS = [3, 3];
+const JLEAD_LOST_AFTER_DAYS = 3;
+const JLEAD_FAR_ARRIVAL_DAYS = 60;
+const JLEAD_FOLLOWUP_TIERS = ['hot','qualified','new'];
 const JLEAD_DAY_MS = 86400000;
 function jleadTs(v){ const t = new Date(v || '').getTime(); return isNaN(t) ? null : t; }
 function jleadLastMessageAt(l){
@@ -33785,11 +33816,56 @@ function jleadFollowUp(l, now){
   const lastMsg = jleadLastMessageAt(l);
   if(lastMsg == null) return { state:'none' };
   const since = jleadFollowUps(l).filter(f => jleadTs(f.at) > lastMsg);
-  const n = since.length;
-  if(n >= JLEAD_FOLLOWUP_GAPS_DAYS.length) return { state:'cold', count:n, lastMsg };
-  const anchor = n ? jleadTs(since[n - 1].at) : lastMsg;
-  const dueAt = anchor + JLEAD_FOLLOWUP_GAPS_DAYS[n] * JLEAD_DAY_MS;
-  return { state: now >= dueAt ? 'due' : 'waiting', step: n + 1, count: n, dueAt, lastMsg };
+  const n = since.length, lastFu = n ? jleadTs(since[n - 1].at) : null;
+  const anchor = Math.max(lastFu == null ? lastMsg : lastFu, jleadTs(l && l.handoffHandledAt) || 0);
+  const at = (dueAt, step, o) => Object.assign({ state: now >= dueAt ? 'due' : 'waiting', step, count: n, dueAt, lastMsg }, o);
+  if(n < JLEAD_FOLLOWUP_GAPS_DAYS.length) return at(anchor + JLEAD_FOLLOWUP_GAPS_DAYS[n] * JLEAD_DAY_MS, n + 1);
+  const day = jleadMoveInDay(l), checkIn = day ? jleadTs(day) - JLEAD_FAR_ARRIVAL_DAYS * JLEAD_DAY_MS : null;
+  if(checkIn != null && checkIn > lastFu) return at(Math.max(checkIn, anchor + JLEAD_LOST_AFTER_DAYS * JLEAD_DAY_MS), 3, { far: true });
+  const lostAt = anchor + JLEAD_LOST_AFTER_DAYS * JLEAD_DAY_MS;
+  return now >= lostAt ? { state:'cold', count:n, lastMsg } : { state:'waiting', step:0, count:n, dueAt:lostAt, lastMsg };
+}
+// Maya's follow-up on the lead (`mayaFollowUp`, written by n8n 'VM - JLeads Follow-up Drafts'):
+// {state:'draft'|'skip'|'skipped'|'sent', step, text, reason, created_at}. 'skip' = Maya decided not to write,
+// 'skipped' = a person did. It only counts while it still fits: same step, and the customer has not written since.
+function jleadMayaDraft(l, now){
+  const d = l && l.mayaFollowUp;
+  if(!d || typeof d !== 'object' || (d.state !== 'draft' && d.state !== 'skip')) return null;
+  const f = jleadFollowUp(l, now), made = jleadTs(d.created_at);
+  if(f.state !== 'due' || f.step !== Number(d.step) || made == null || f.lastMsg > made) return null;
+  if(d.state === 'draft' && !String(d.text || '').trim()) return null;
+  return d;
+}
+// The review panel: drafts to approve, customers Maya left alone, and leads to confirm as Lost. Anyone who is
+// waiting for staff, with Customer Service or already a customer is in none of them.
+function jleadReview(all, now, cs, custIdx){
+  const out = { drafts: [], left: [], lost: [] };
+  (all || []).forEach(l => {
+    const f = jleadFollowUp(l, now);
+    if(f.state !== 'due' && f.state !== 'cold') return;
+    if((cs && cs[l.id]) || jleadHandoff(l).waiting || jleadNewReply(l, null).state !== 'none' || jleadCustomer(l, custIdx).is) return;
+    if(f.state === 'cold'){ out.lost.push(l); return; }
+    const d = jleadMayaDraft(l, now);
+    if(d) (d.state === 'draft' ? out.drafts : out.left).push(l);
+  });
+  const rank = l => JLEAD_TIERS.indexOf(jleadTier(l)), last = l => jleadLastMessageAt(l) || 0;
+  out.drafts.sort((a, b) => rank(b) - rank(a) || last(a) - last(b));
+  out.left.sort((a, b) => last(b) - last(a));
+  out.lost.sort((a, b) => last(a) - last(b));
+  return out;
+}
+// Did Maya's follow-ups work? Customers sent one in the last `days` days, how many wrote back after it, how many booked.
+function jleadFollowUpStats(all, now, days){
+  const from = now - days * JLEAD_DAY_MS, r = { sent: 0, replied: 0, won: 0 };
+  (all || []).filter(isJLead).forEach(l => {
+    const fu = jleadFollowUps(l).filter(f => f.via === 'maya' && jleadTs(f.at) >= from);
+    if(!fu.length) return;
+    r.sent += 1;
+    const c = Math.max(jleadTs(l.lastCustomerAt) || 0, jleadTs(l.lastMessageAt) || 0);
+    if(c > jleadTs(fu[0].at)) r.replied += 1;
+    if(l.status === 'won') r.won += 1;
+  });
+  return r;
 }
 // Maya handed the customer to a human (n8n stamps lastHandoffAt + her briefing on
 // every HANDOFF). It stays 'waiting' until a rep marks it handled; a newer handoff
@@ -35321,7 +35397,7 @@ function renderLeads(){
   renderJLeads();
 }
 
-const JLEAD_FILTERS = { search:'', stage:'', tier:'', housing:'', status:'open', followup:'', sort:'', channel:'' };
+const JLEAD_FILTERS = { search:'', stage:'', tier:'', housing:'', status:'open', followup:'', sort:'', channel:'', arrival:'', budget:'', city:'' };
 
 // When this viewer last opened each lead's LINE chat (per browser). A customer
 // reply newer than that shows as unread.
@@ -35441,6 +35517,7 @@ function renderJLeads(){
     const cnt = jleadChannelCounts(selectJLeads(typeof leads !== 'undefined' ? leads : [], Object.assign({}, JLEAD_FILTERS, { channel:'' }), leadStatusFilterMatches, now, custIdx));
     JLEAD_CHANNELS.forEach(([v, label]) => { const o = chSel.querySelector(`option[value="${v}"]`); if(o) o.textContent = `${label} (${cnt[v] || 0})`; });
   }
+  jleadFilterOptions(now, custIdx);
   const countEl = document.getElementById('jleads-count');
   if(countEl) countEl.textContent = list.length;
   const labelEl = document.getElementById('jleads-count-label');
@@ -35478,7 +35555,7 @@ function renderJLeads(){
     const t = emptyEl.querySelector('.t'), d = emptyEl.querySelector('.t + div');
     const done = JLEAD_FILTERS.followup === 'due';
     if(t) t.textContent = done ? 'Nobody to follow up today' : 'No Japanese leads yet';
-    if(d) d.textContent = done ? 'Every quiet lead has been nudged. New ones come due as their cadence ticks over.' : 'Leads Maya captures on LINE, and website forms, ads and phone calls in Japanese, appear here automatically.';
+    if(d) d.textContent = done ? 'Every quiet lead has been followed up. New ones come due after 3 quiet days.' : 'Leads Maya captures on LINE, and website forms, ads and phone calls in Japanese, appear here automatically.';
   }
   body.innerHTML = list.map(l => `
     <tr data-lead="${esc(l.id)}" style="cursor:pointer">
@@ -35498,6 +35575,7 @@ function renderJLeads(){
     row.addEventListener('click', e => { if(e.target.closest('a') || e.target.closest('button')) return; openLead(row.dataset.lead); });
   });
   jptUpdateButton();
+  jfuRender(now, custIdx);
   body.querySelectorAll('button[data-jlead-followed]').forEach(b => {
     b.addEventListener('click', e => { e.stopPropagation(); markJLeadFollowedUp(b.dataset.jleadFollowed, b); });
   });
@@ -35505,6 +35583,154 @@ function renderJLeads(){
     b.addEventListener('click', e => { e.stopPropagation(); markJLeadHandled(b.dataset.jleadHandled, b); });
   });
 }
+
+// Arrival, budget and city options, with counts of what the other filters leave.
+function jleadFilterOptions(now, custIdx){
+  const all = typeof leads !== 'undefined' ? leads : [];
+  const fill = (key, first, keyOf, opts) => {
+    const el = document.getElementById('jleads-filter-' + key); if(!el) return;
+    const c = {}; let total = 0;
+    selectJLeads(all, Object.assign({}, JLEAD_FILTERS, { [key]: '' }), leadStatusFilterMatches, now, custIdx).forEach(l => { const k = keyOf(l); c[k] = (c[k] || 0) + 1; total += 1; });
+    const cur = JLEAD_FILTERS[key], list = opts(Object.keys(c).filter(k => k !== 'none').concat(cur && cur !== 'none' && !c[cur] ? [cur] : []));
+    const html = `<option value="">${first} (${total})</option>` + list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)} (${c[v] || 0})</option>`).join('') + `<option value="none">Not given (${c.none || 0})</option>`;
+    if(el._html !== html){ el.innerHTML = html; el._html = html; }
+    el.value = cur;
+  };
+  fill('arrival', 'Any arrival', jleadArrivalKey, ks => ks.sort().map(k => [k, lmiMonthLabel(k)]));
+  fill('budget', 'Any budget', jleadBudgetKey, () => JLEAD_BUDGETS.map(b => [b[0], b[1]]));
+  fill('city', 'All cities', jleadCityKey, ks => ks.sort().map(k => [k, k]));
+}
+
+/* ---- JP Leads › Maya's follow-ups --------------------------------------------------------------
+   Maya (n8n 'VM - JLeads Follow-up Drafts', every morning) reads each chat that went quiet and either writes a
+   follow-up or says why not. Nothing reaches the customer until someone presses Send here. Leads with no reply
+   after the follow-ups are listed as suggested Lost, and are only marked when someone confirms. */
+var _jfuEdits = {}, _jfuBusy = {}, _jfuSel = null, _jfuSeen = {}, _jfuSig = '', _jfuArmed = false;
+function jfuMay(l){
+  const me = activeRole() || {};
+  return me.role === 'admin' || leadClaimState(l, me, typeof teamMembers !== 'undefined' ? teamMembers : []).state === 'mine';
+}
+function jfuFacts(l, now){
+  return [jleadTier(l) ? jleadTier(l).replace(/^./, c => c.toUpperCase()) : '', l.city, jleadMoveIn(l) ? 'arrives ' + jleadMoveIn(l) : 'no arrival date', jleadBudget(l) ? 'budget ' + jleadBudget(l) : '',
+    'last message ' + jleadAgo(jleadLastMessageAt(l), now)].filter(Boolean).map(esc).join(' · ');
+}
+function jfuOwner(l){ const c = leadClaimState(l, activeRole(), typeof teamMembers !== 'undefined' ? teamMembers : []); return c.state === 'unclaimed' ? 'Claim this lead first' : 'For ' + c.byName; }
+function jfuRender(now, custIdx){
+  const box = document.getElementById('jleads-review'); if(!box) return;
+  const all = typeof leads !== 'undefined' ? leads : [], r = jleadReview(all, now, _jleadCs, custIdx), st = jleadFollowUpStats(all, now, 30);
+  // Leads you may change start ticked; a tick you removed stays removed.
+  if(!_jfuSel) _jfuSel = new Set();
+  r.lost.forEach(l => { if(!_jfuSeen[l.id]){ _jfuSeen[l.id] = 1; if(jfuMay(l)) _jfuSel.add(String(l.id)); } });
+  const lostIds = r.lost.map(l => String(l.id)); [..._jfuSel].forEach(id => { if(lostIds.indexOf(id) < 0) _jfuSel.delete(id); });
+  const link = l => `<button type="button" class="btn btn-ghost btn-mini" data-jfu-open="${esc(l.id)}">Open chat</button>`;
+  const step = l => JLEAD_STEP_LABEL[Number(l.mayaFollowUp.step) - 1] || '';
+  const drafts = r.drafts.map(l => { const d = l.mayaFollowUp, busy = _jfuBusy[l.id], may = jfuMay(l);
+    return `<div class="jfu-row" data-jfu-row="${esc(l.id)}"><div class="name-main">${esc(l.name || '—')} <span class="name-sub">${esc(step(l))}</span></div>
+      <div class="name-sub">${jfuFacts(l, now)}</div>${d.reason ? `<div class="name-sub">Why: ${esc(d.reason)}</div>` : ''}
+      <textarea class="form-input" maxlength="2000" data-jfu-text="${esc(l.id)}" aria-label="Follow-up to ${esc(l.name || 'customer')}" ${may && !busy ? '' : 'readonly'}>${esc(_jfuEdits[l.id] == null ? d.text : _jfuEdits[l.id])}</textarea>
+      <div class="jfu-acts">${may ? `<button type="button" class="btn btn-primary btn-mini" data-jfu-send="${esc(l.id)}" ${busy ? 'disabled' : ''}>${busy ? 'Sending…' : 'Send on LINE'}</button>
+        <button type="button" class="btn btn-mini" data-jfu-skip="${esc(l.id)}" ${busy ? 'disabled' : ''}>Skip</button>` : `<span class="name-sub">${esc(jfuOwner(l))}</span>`}${link(l)}</div></div>`; }).join('');
+  const left = r.left.length ? `<details class="jfu-left"><summary>Maya left ${r.left.length} alone</summary>${r.left.map(l => `<div class="ml-row" style="cursor:default"><div class="ml-main"><div class="name-main">${esc(l.name || '—')}</div><div class="name-sub">${jfuFacts(l, now)}</div><div class="name-sub">${esc(l.mayaFollowUp.reason || '')}</div></div>${link(l)}</div>`).join('')}</details>` : '';
+  const lost = r.lost.map(l => `<div class="ml-row" style="cursor:default"><input type="checkbox" data-jfu-check="${esc(l.id)}" aria-label="Select ${esc(l.name || 'lead')}" ${_jfuSel.has(String(l.id)) ? 'checked' : ''} ${jfuMay(l) ? '' : 'disabled'}>
+      <div class="ml-main"><div class="name-main">${esc(l.name || '—')}</div><div class="name-sub">${jfuFacts(l, now)}${jfuMay(l) ? '' : ' · ' + esc(jfuOwner(l))}</div></div>${link(l)}</div>`).join('');
+  const html = !(r.drafts.length || r.left.length || r.lost.length || st.sent) ? '' :
+    `<div class="card card-pad" style="margin-bottom:14px"><div class="ml-sec" style="margin-top:0"><span>Maya's follow-ups to approve (${r.drafts.length})</span>${st.sent ? `<span class="name-sub" title="Customers who got one of Maya's follow-ups in the last 30 days">Last 30 days: ${st.sent} sent, ${st.replied} replied, ${st.won} booked</span>` : ''}</div>
+      ${drafts ? `<div class="jfu-list">${drafts}</div>` : '<div class="name-sub" style="padding:10px 2px">Nothing to approve. Maya checks quiet chats every morning.</div>'}${left}
+      ${r.lost.length ? `<div class="ml-sec"><span>Suggested Lost: no reply after the follow-ups (${r.lost.length})</span></div>${lost}
+      <div class="jfu-acts" style="padding-top:10px"><button type="button" class="btn btn-mini ${_jfuArmed ? 'btn-primary' : ''}" data-jfu-lost ${_jfuSel.size && !_jfuBusy.lost ? '' : 'disabled'}>${_jfuBusy.lost ? 'Saving…' : _jfuArmed ? `Confirm: mark ${_jfuSel.size} lost` : `Mark ${_jfuSel.size} lost`}</button>
+        <span class="name-sub">Reopens by itself if the customer writes again.</span></div>` : ''}</div>`;
+  if(html === _jfuSig && (box.firstChild || !html)) return;
+  // Never redraw under someone's cursor: the list refreshes when they leave the box.
+  const a = document.activeElement;
+  if(a && a.matches && a.matches('[data-jfu-text]') && box.contains(a) && !_jfuBusy[a.dataset.jfuText] && r.drafts.some(l => String(l.id) === a.dataset.jfuText)) return;
+  const open = !!box.querySelector('details[open]'), top = (box.querySelector('.jfu-list') || {}).scrollTop || 0;
+  _jfuSig = html; box.innerHTML = html;
+  if(open){ const d = box.querySelector('details'); if(d) d.open = true; }
+  if(top){ const w = box.querySelector('.jfu-list'); if(w) w.scrollTop = top; }
+}
+// The lead as the database has it now: the draft must still fit before anything is written or sent.
+async function jfuFresh(id){
+  const l = leads.find(x => String(x.id) === String(id));
+  if(!l || !(window.vmDb && vmDb.sb)){ showToast('Not saved: no database connection'); return null; }
+  const fresh = await vmDb.fetchLead(id);
+  if(!fresh){ showToast('Could not load this lead. Try again'); return null; }
+  Object.assign(l, fresh);
+  return l;
+}
+async function jfuSend(id){
+  if(_jfuBusy[id]) return;
+  _jfuBusy[id] = true; renderJLeads();
+  try {
+    await jleadCsLoad(true);
+    const l = await jfuFresh(id); if(!l) return;
+    const now = Date.now(), d = l.mayaFollowUp;
+    if(!jleadReview([l], now, _jleadCs, jleadCustIdx()).drafts.length){ showToast('This follow-up no longer applies: something changed in the chat'); return; }
+    const text = String(_jfuEdits[id] == null ? d.text : _jfuEdits[id]).trim();
+    if(!text){ showToast('Write a message first'); return; }
+    // Logged before it is sent, so two people (or two tabs) cannot send it twice. Undone if LINE refuses.
+    const me = (activeRole() || {}).email || '', at = new Date(now).toISOString(), before = { lineFollowUps: l.lineFollowUps || [], mayaFollowUp: d };
+    const patch = { lineFollowUps: jleadFollowUps(l).concat([{ at, by: me, via: 'maya', step: Number(d.step) }]), mayaFollowUp: Object.assign({}, d, { state: 'sent', sent_at: at, sent_by: me, sent_text: text, edited: text !== String(d.text).trim() }) };
+    if((l.status || 'new') === 'new') patch.status = 'contacted', before.status = l.status || 'new';
+    if(!await vmDb.updateLead(Object.assign({}, l, patch))) return;   // toasts the reason
+    Object.assign(l, patch);
+    let res;
+    try { res = await jleadChatCall('send', id, text); }
+    catch(_){
+      // The connection dropped: look in the chat before saying it failed.
+      const t = await jleadChatCall('thread', id, '', true).catch(() => null);
+      if(!t || !t.ok){ showToast('Connection lost. Check the chat before sending again: it may have gone out'); return; }
+      res = (t.messages || []).some(m => m.from === 'staff' && m.text === text && jleadTs(m.at) >= now - 60000) ? { ok: true } : { ok: false, error: 'Not sent: connection lost' };
+    }
+    if(!res.ok){
+      const back = await jfuFresh(id);
+      if(back && await vmDb.updateLead(Object.assign({}, back, before))) Object.assign(back, before);
+      showToast(res.error || 'Not sent (HTTP ' + res.http + ')'); return;
+    }
+    delete _jfuEdits[id];
+    l.handoffHandledAt = new Date().toISOString();
+    // A portal send pauses Maya; hand the chat back so Maya answers when the customer replies.
+    const rel = await jleadChatCall('release', id).catch(() => ({ ok: false }));
+    showToast(rel.ok ? 'Sent. Maya will answer if ' + (l.name || 'the customer') + ' replies' : 'Sent, but Maya is still paused here. Open the chat and hand it back to Maya');
+  } finally { delete _jfuBusy[id]; renderJLeads(); }
+}
+async function jfuSkip(id){
+  if(_jfuBusy[id]) return;
+  _jfuBusy[id] = true;
+  try {
+    const l = await jfuFresh(id); if(!l || !jleadMayaDraft(l, Date.now())) return;
+    const patch = { mayaFollowUp: Object.assign({}, l.mayaFollowUp, { state: 'skipped', skipped_at: new Date().toISOString(), skipped_by: (activeRole() || {}).email || '' }) };
+    if(await vmDb.updateLead(Object.assign({}, l, patch))){ Object.assign(l, patch); delete _jfuEdits[id]; showToast('Skipped. Maya will not write again unless they reply'); }
+  } finally { delete _jfuBusy[id]; renderJLeads(); }
+}
+async function jfuLost(){
+  if(_jfuBusy.lost || !_jfuSel || !_jfuSel.size) return;
+  if(!_jfuArmed){ _jfuArmed = true; renderJLeads(); return; }
+  _jfuArmed = false; _jfuBusy.lost = true; renderJLeads();
+  let ok = 0, skip = 0, fail = 0;
+  try {
+    for(const id of [..._jfuSel]){
+      const l = await jfuFresh(id); if(!l){ fail++; continue; }
+      if(!jleadReview([l], Date.now(), _jleadCs, jleadCustIdx()).lost.length){ skip++; _jfuSel.delete(id); continue; }
+      const at = new Date();
+      const patch = { status: 'lost', noReplyLostAt: at.toISOString(), last_touched_at: at.toISOString(),
+        deal: Object.assign({}, l.deal || {}, { lost_reason: 'no_response', lost_note: 'No reply after follow-ups', lost_at: salesDay(at) }) };
+      if(await vmDb.updateLead(Object.assign({}, l, patch))){ Object.assign(l, patch); _jfuSel.delete(id); ok++; } else fail++;
+    }
+    showToast(`${ok} marked lost` + (skip ? `, ${skip} left open (something changed)` : '') + (fail ? `, ${fail} failed` : ''));
+  } finally { delete _jfuBusy.lost; renderJLeads(); if(typeof renderSales === 'function') renderSales(); if(typeof updateSidebarCounts === 'function') updateSidebarCounts(); }
+}
+(function(){
+  const box = document.getElementById('jleads-review'); if(!box) return;
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if(!b) return;
+    if(b.dataset.jfuOpen) openLead(b.dataset.jfuOpen);
+    else if(b.dataset.jfuSend) jfuSend(b.dataset.jfuSend);
+    else if(b.dataset.jfuSkip) jfuSkip(b.dataset.jfuSkip);
+    else if('jfuLost' in b.dataset) jfuLost();
+  });
+  box.addEventListener('input', e => { if(e.target.dataset.jfuText) _jfuEdits[e.target.dataset.jfuText] = e.target.value; });
+  box.addEventListener('change', e => { const id = e.target.dataset.jfuCheck; if(!id) return; e.target.checked ? _jfuSel.add(id) : _jfuSel.delete(id); _jfuArmed = false; renderJLeads(); });
+})();
 
 /* ---- JP Leads › Transfers (admin) -------------------------------------------------------------
    Review the Japanese leads still in other reps' pipelines, move the ticked ones to a JP owner
@@ -35746,7 +35972,7 @@ document.getElementById('jp-transfers-btn') && document.getElementById('jp-trans
 document.getElementById('jpt-close') && document.getElementById('jpt-close').addEventListener('click', closeJpTransfers);
 document.getElementById('jpt-backdrop') && document.getElementById('jpt-backdrop').addEventListener('click', e => { if(e.target.id === 'jpt-backdrop') closeJpTransfers(); });
 
-const JLEAD_STEP_LABEL = ['1st nudge', '2nd nudge', 'last nudge'];
+const JLEAD_STEP_LABEL = ['1st follow-up', '2nd follow-up', 'check-in before arrival'];
 function jleadAgo(ms, now){
   const d = Math.floor((now - ms) / JLEAD_DAY_MS);
   return d <= 0 ? 'today' : d === 1 ? '1 day ago' : d + ' days ago';
@@ -35785,7 +36011,7 @@ function jleadFollowUpState(l, now){
   const f = jleadFollowUp(l, now);
   if(f.state === 'none') return '<span class="name-sub">—</span>';
   const last = `<div class="name-sub">last msg ${esc(jleadAgo(f.lastMsg, now))}</div>`;
-  if(f.state === 'cold') return `<span class="badge" style="background:#7A6E5E1a;color:#7A6E5E;border-color:#7A6E5E33">Cold</span>${last}`;
+  if(f.state === 'cold') return `<span class="badge" style="background:#7A6E5E1a;color:#7A6E5E;border-color:#7A6E5E33">No reply</span>${last}`;
   if(f.state === 'waiting') return `<div class="name-main" style="font-weight:500">Next ${esc(fmtDate(new Date(f.dueAt).toISOString()))}</div>${last}`;
   const c = leadClaimState(l, activeRole(), typeof teamMembers !== 'undefined' ? teamMembers : []);
   const admin = activeRole() && activeRole().role === 'admin';
@@ -36357,8 +36583,7 @@ async function markJLeadFollowedUp(id, btn){
   l.lineFollowUps = lineFollowUps;
   renderJLeads();
   const f = jleadFollowUp(l, Date.now());
-  showToast(f.state === 'cold' ? 'Follow-up logged — 3 nudges with no reply, lead marked cold'
-    : 'Follow-up logged — next nudge ' + fmtDate(new Date(f.dueAt).toISOString()));
+  showToast('Follow-up logged' + (f.dueAt ? (f.step ? '. Next one ' : '. Suggested as Lost if there is no reply by ') + fmtDate(new Date(f.dueAt).toISOString()) : ''));
 }
 
 /* ---- Lead drawer rendering (DOM side of LEAD-CORE) -------------------- */
@@ -37874,6 +38099,7 @@ document.getElementById('jleads-filter-channel') && document.getElementById('jle
 document.getElementById('jleads-filter-tier')  && document.getElementById('jleads-filter-tier').addEventListener('change', e => { JLEAD_FILTERS.tier = e.target.value; renderJLeads(); });
 document.getElementById('jleads-filter-housing')&& document.getElementById('jleads-filter-housing').addEventListener('change', e => { JLEAD_FILTERS.housing = e.target.value; renderJLeads(); });
 document.getElementById('jleads-filter-status')&& document.getElementById('jleads-filter-status').addEventListener('change', e => { JLEAD_FILTERS.status = e.target.value; renderJLeads(); });
+['arrival', 'budget', 'city'].forEach(k => { const el = document.getElementById('jleads-filter-' + k); if(el) el.addEventListener('change', () => { JLEAD_FILTERS[k] = el.value; renderJLeads(); }); });
 document.getElementById('jleads-filter-followup')&& document.getElementById('jleads-filter-followup').addEventListener('change', e => { JLEAD_FILTERS.followup = e.target.value; renderJLeads(); });
 // The sort is a per-viewer preference; storage can be unavailable (private mode).
 (function(){
@@ -49054,8 +49280,8 @@ document.addEventListener("submit", (ev) => {
 <script src="room-changes.js?v=2026-11-06-autoall2"></script>
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
-<script src="ap.js?v=2026-12-28-jpsort1"></script>
-<script src="properties.js?v=2026-12-28-jpsort1"></script>
+<script src="ap.js?v=2026-12-28-jpfollow1"></script>
+<script src="properties.js?v=2026-12-28-jpfollow1"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-12-04-evux2"></script>
