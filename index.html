@@ -2025,7 +2025,7 @@ html.vm-booting body::after{content:"";position:fixed;top:50%;left:50%;width:28p
 <!-- ============ Phase 2.2 · Supabase persistence layer ============ -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<script src="pms-supabase.js?v=2026-12-28-jpfollow1"></script>
+<script src="pms-supabase.js?v=2026-12-29-jpfollow2"></script>
 <!-- Fee maths for the homestay booking console. Loaded from vanmates.com rather
      than copied, so there is one source of truth: scripts/n8n and the marketing
      site already share it, and hand-mirrored copies of this maths have drifted
@@ -33796,6 +33796,7 @@ function jleadMatches(l, f){
 const JLEAD_FOLLOWUP_GAPS_DAYS = [3, 3];
 const JLEAD_LOST_AFTER_DAYS = 3;
 const JLEAD_FAR_ARRIVAL_DAYS = 60;
+const JLEAD_MAX_QUIET_DAYS = 45;   // Maya writes to nobody quieter than this: they are suggested Lost instead (Nae 2026-12-28)
 const JLEAD_FOLLOWUP_TIERS = ['hot','qualified','new'];
 const JLEAD_DAY_MS = 86400000;
 function jleadTs(v){ const t = new Date(v || '').getTime(); return isNaN(t) ? null : t; }
@@ -33836,6 +33837,12 @@ function jleadMayaDraft(l, now){
   if(d.state === 'draft' && !String(d.text || '').trim()) return null;
   return d;
 }
+// Quiet for too long for a follow-up. Arrivals still far away are left open.
+function jleadTooOld(l, f, now){
+  if(f.state !== 'due' || f.step > JLEAD_FOLLOWUP_GAPS_DAYS.length || now - f.lastMsg <= JLEAD_MAX_QUIET_DAYS * JLEAD_DAY_MS) return false;
+  const day = jleadMoveInDay(l);
+  return !day || jleadTs(day) - now <= JLEAD_FAR_ARRIVAL_DAYS * JLEAD_DAY_MS;
+}
 // The review panel: drafts to approve, customers Maya left alone, and leads to confirm as Lost. Anyone who is
 // waiting for staff, with Customer Service or already a customer is in none of them.
 function jleadReview(all, now, cs, custIdx){
@@ -33846,7 +33853,9 @@ function jleadReview(all, now, cs, custIdx){
     if((cs && cs[l.id]) || jleadHandoff(l).waiting || jleadNewReply(l, null).state !== 'none' || jleadCustomer(l, custIdx).is) return;
     if(f.state === 'cold'){ out.lost.push(l); return; }
     const d = jleadMayaDraft(l, now);
-    if(d) (d.state === 'draft' ? out.drafts : out.left).push(l);
+    if(d && d.state === 'draft') out.drafts.push(l);
+    else if(jleadTooOld(l, f, now)) out.lost.push(l);
+    else if(d) out.left.push(l);
   });
   const rank = l => JLEAD_TIERS.indexOf(jleadTier(l)), last = l => jleadLastMessageAt(l) || 0;
   out.drafts.sort((a, b) => rank(b) - rank(a) || last(a) - last(b));
@@ -35610,6 +35619,8 @@ function jfuMay(l){
   const me = activeRole() || {};
   return me.role === 'admin' || leadClaimState(l, me, typeof teamMembers !== 'undefined' ? teamMembers : []).state === 'mine';
 }
+// Closing a quiet LINE lead: whoever may change it, plus the JP Leads operators (Nae) for any of them. SQL jp_lead_lost checks the same.
+function jfuMayLose(l){ return jfuMay(l) || jptIsAdmin(); }
 function jfuFacts(l, now){
   return [jleadTier(l) ? jleadTier(l).replace(/^./, c => c.toUpperCase()) : '', l.city, jleadMoveIn(l) ? 'arrives ' + jleadMoveIn(l) : 'no arrival date', jleadBudget(l) ? 'budget ' + jleadBudget(l) : '',
     'last message ' + jleadAgo(jleadLastMessageAt(l), now)].filter(Boolean).map(esc).join(' · ');
@@ -35618,9 +35629,9 @@ function jfuOwner(l){ const c = leadClaimState(l, activeRole(), typeof teamMembe
 function jfuRender(now, custIdx){
   const box = document.getElementById('jleads-review'); if(!box) return;
   const all = typeof leads !== 'undefined' ? leads : [], r = jleadReview(all, now, _jleadCs, custIdx), st = jleadFollowUpStats(all, now, 30);
-  // Leads you may change start ticked; a tick you removed stays removed.
+  // Leads you may change and unclaimed ones start ticked, a colleague's do not, nor one Maya left alone for a reason (we may owe them an answer); a tick you removed stays removed.
   if(!_jfuSel) _jfuSel = new Set();
-  r.lost.forEach(l => { if(!_jfuSeen[l.id]){ _jfuSeen[l.id] = 1; if(jfuMay(l)) _jfuSel.add(String(l.id)); } });
+  r.lost.forEach(l => { if(!_jfuSeen[l.id]){ _jfuSeen[l.id] = 1; if((jfuMay(l) || (jfuMayLose(l) && !l.claimed_by)) && !jleadMayaDraft(l, now)) _jfuSel.add(String(l.id)); } });
   const lostIds = r.lost.map(l => String(l.id)); [..._jfuSel].forEach(id => { if(lostIds.indexOf(id) < 0) _jfuSel.delete(id); });
   const link = l => `<button type="button" class="btn btn-ghost btn-mini" data-jfu-open="${esc(l.id)}">Open chat</button>`;
   const step = l => JLEAD_STEP_LABEL[Number(l.mayaFollowUp.step) - 1] || '';
@@ -35631,12 +35642,12 @@ function jfuRender(now, custIdx){
       <div class="jfu-acts">${may ? `<button type="button" class="btn btn-primary btn-mini" data-jfu-send="${esc(l.id)}" ${busy ? 'disabled' : ''}>${busy ? 'Sending…' : 'Send on LINE'}</button>
         <button type="button" class="btn btn-mini" data-jfu-skip="${esc(l.id)}" ${busy ? 'disabled' : ''}>Skip</button>` : `<span class="name-sub">${esc(jfuOwner(l))}</span>`}${link(l)}</div></div>`; }).join('');
   const left = r.left.length ? `<details class="jfu-left"><summary>Maya left ${r.left.length} alone</summary>${r.left.map(l => `<div class="ml-row" style="cursor:default"><div class="ml-main"><div class="name-main">${esc(l.name || '—')}</div><div class="name-sub">${jfuFacts(l, now)}</div><div class="name-sub">${esc(l.mayaFollowUp.reason || '')}</div></div>${link(l)}</div>`).join('')}</details>` : '';
-  const lost = r.lost.map(l => `<div class="ml-row" style="cursor:default"><input type="checkbox" data-jfu-check="${esc(l.id)}" aria-label="Select ${esc(l.name || 'lead')}" ${_jfuSel.has(String(l.id)) ? 'checked' : ''} ${jfuMay(l) ? '' : 'disabled'}>
-      <div class="ml-main"><div class="name-main">${esc(l.name || '—')}</div><div class="name-sub">${jfuFacts(l, now)}${jfuMay(l) ? '' : ' · ' + esc(jfuOwner(l))}</div></div>${link(l)}</div>`).join('');
+  const lost = r.lost.map(l => `<div class="ml-row" style="cursor:default"><input type="checkbox" data-jfu-check="${esc(l.id)}" aria-label="Select ${esc(l.name || 'lead')}" ${_jfuSel.has(String(l.id)) ? 'checked' : ''} ${jfuMayLose(l) ? '' : 'disabled'}>
+      <div class="ml-main"><div class="name-main">${esc(l.name || '—')}</div><div class="name-sub">${jfuFacts(l, now)}${jfuMay(l) ? '' : ' · ' + esc(jfuMayLose(l) && !l.claimed_by ? 'Unclaimed' : jfuOwner(l))}</div>${jleadMayaDraft(l, now) ? `<div class="name-sub">Maya left this one alone: ${esc(l.mayaFollowUp.reason || '')}</div>` : ''}</div>${link(l)}</div>`).join('');
   const html = !(r.drafts.length || r.left.length || r.lost.length || st.sent) ? '' :
     `<div class="card card-pad" style="margin-bottom:14px"><div class="ml-sec" style="margin-top:0"><span>Maya's follow-ups to approve (${r.drafts.length})</span>${st.sent ? `<span class="name-sub" title="Customers who got one of Maya's follow-ups in the last 30 days">Last 30 days: ${st.sent} sent, ${st.replied} replied, ${st.won} booked</span>` : ''}</div>
       ${drafts ? `<div class="jfu-list">${drafts}</div>` : '<div class="name-sub" style="padding:10px 2px">Nothing to approve. Maya checks quiet chats every morning.</div>'}${left}
-      ${r.lost.length ? `<div class="ml-sec"><span>Suggested Lost: no reply after the follow-ups (${r.lost.length})</span></div>${lost}
+      ${r.lost.length ? `<div class="ml-sec"><span>Suggested Lost: no reply after the follow-ups, or quiet for more than ${JLEAD_MAX_QUIET_DAYS} days (${r.lost.length})</span></div>${lost}
       <div class="jfu-acts" style="padding-top:10px"><button type="button" class="btn btn-mini ${_jfuArmed ? 'btn-primary' : ''}" data-jfu-lost ${_jfuSel.size && !_jfuBusy.lost ? '' : 'disabled'}>${_jfuBusy.lost ? 'Saving…' : _jfuArmed ? `Confirm: mark ${_jfuSel.size} lost` : `Mark ${_jfuSel.size} lost`}</button>
         <span class="name-sub">Reopens by itself if the customer writes again.</span></div>` : ''}</div>`;
   if(html === _jfuSig && (box.firstChild || !html)) return;
@@ -35711,10 +35722,13 @@ async function jfuLost(){
     for(const id of [..._jfuSel]){
       const l = await jfuFresh(id); if(!l){ fail++; continue; }
       if(!jleadReview([l], Date.now(), _jleadCs, jleadCustIdx()).lost.length){ skip++; _jfuSel.delete(id); continue; }
-      const at = new Date();
+      const at = new Date(), old = jleadFollowUp(l, at.getTime()).state === 'due';
       const patch = { status: 'lost', noReplyLostAt: at.toISOString(), last_touched_at: at.toISOString(),
-        deal: Object.assign({}, l.deal || {}, { lost_reason: 'no_response', lost_note: 'No reply after follow-ups', lost_at: salesDay(at) }) };
-      if(await vmDb.updateLead(Object.assign({}, l, patch))){ Object.assign(l, patch); _jfuSel.delete(id); ok++; } else fail++;
+        deal: Object.assign({}, l.deal || {}, { lost_reason: 'no_response', lost_note: old ? 'Quiet for more than ' + JLEAD_MAX_QUIET_DAYS + ' days' : 'No reply after follow-ups', lost_at: salesDay(at) }) };
+      let done;
+      if(jfuMay(l)) done = await vmDb.updateLead(Object.assign({}, l, patch));
+      else { const r = await vmDb.sb.rpc('jp_lead_lost', { p_id: id, p_note: patch.deal.lost_note }); done = !r.error && r.data === true; if(r.error) console.error('[jfu] jp_lead_lost ' + id, r.error.message); }
+      if(done){ Object.assign(l, patch); _jfuSel.delete(id); ok++; } else fail++;
     }
     showToast(`${ok} marked lost` + (skip ? `, ${skip} left open (something changed)` : '') + (fail ? `, ${fail} failed` : ''));
   } finally { delete _jfuBusy.lost; renderJLeads(); if(typeof renderSales === 'function') renderSales(); if(typeof updateSidebarCounts === 'function') updateSidebarCounts(); }
@@ -49280,8 +49294,8 @@ document.addEventListener("submit", (ev) => {
 <script src="room-changes.js?v=2026-11-06-autoall2"></script>
 <script src="extensions.js?v=2026-11-27-ssvictor1"></script>
 <script src="retention.js?v=2026-11-17-roomhold1"></script>
-<script src="ap.js?v=2026-12-28-jpfollow1"></script>
-<script src="properties.js?v=2026-12-28-jpfollow1"></script>
+<script src="ap.js?v=2026-12-29-jpfollow2"></script>
+<script src="properties.js?v=2026-12-29-jpfollow2"></script>
 <script src="tenant-db.js?v=2026-11-27-ssvictor1"></script>
 <script src="school-students.js?v=2026-11-27-ssvictor1"></script>
 <script src="events.js?v=2026-12-04-evux2"></script>
